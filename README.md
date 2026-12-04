@@ -11,7 +11,7 @@ aprende (`recordar`) lo saben todos los demás.
   (`brainhud iniciar`, la pantalla de bienvenida del HUD o tu propio agente en la charla). Todo queda en
   `~/.brainhud`; nada se sube a ningún lado. `brainhud permiso --revocar` borra el índice.
 - **Cualquier agente.** `brainhud instalar` lo conecta con Codex, Gemini CLI, Antigravity, Cursor, Devin Local,
-  GitHub Copilot, Cline, Roo Code, OpenCode, Kilo Code y Zed (y con Claude Code como plugin, con hooks).
+  GitHub Copilot, Cline, Roo Code, OpenCode, Kilo Code, NodeCode y Zed (y con Claude Code como plugin, con hooks).
 
 ## Empezar
 
@@ -36,6 +36,7 @@ brainhud hud              # el cerebro en vivo en el navegador
 | Roo Code (`roo`) | `mcp_settings.json` | `~/.roo/rules` |
 | OpenCode (`opencode`) | `mcp` (local) en `~/.config/opencode/opencode.json` | `~/.config/opencode/AGENTS.md` |
 | Kilo Code (`kilo`) | `mcp` (local) en `~/.config/kilo/kilo.json` | `~/.config/kilo/AGENTS.md` |
+| NodeCode (`nodecode`) | `mcp.servers` en `~/.nodecode/config.jsonc` | las instrucciones del propio servidor MCP |
 | Zed (`zed`) | `context_servers` en su `settings.json` | `AGENTS.md` de Zed |
 | Continue (`continue`) | muestra el bloque YAML para pegar | — |
 

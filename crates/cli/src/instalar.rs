@@ -26,6 +26,8 @@ enum Formato {
     McpLocal,
     /// `{"context_servers": {"brainhud": {...}}}` (Zed).
     Zed,
+    /// `{"mcp": {"servers": {"brainhud": {"command", "args"}}}}` (NodeCode).
+    McpServidores,
     /// YAML: solo se muestra el bloque (Continue).
     SoloMostrar,
 }
@@ -58,6 +60,8 @@ pub const AGENTES: &[Agente] = &[
     Agente { id: "roo", nombre: "Roo Code", detectar: &["%APPDATA%/Code/User/globalStorage/rooveterinaryinc.roo-cline", ".roo"], config: &["%APPDATA%/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"], formato: Formato::McpServers, instrucciones: &[".roo/rules/brainhud.md"], nota: "" },
     Agente { id: "opencode", nombre: "OpenCode", detectar: &[".config/opencode"], config: &[".config/opencode/opencode.json", ".config/opencode/opencode.jsonc"], formato: Formato::McpLocal, instrucciones: &[".config/opencode/AGENTS.md"], nota: "" },
     Agente { id: "kilo", nombre: "Kilo Code", detectar: &[".config/kilo"], config: &[".config/kilo/kilo.json", ".config/kilo/kilo.jsonc"], formato: Formato::McpLocal, instrucciones: &[".config/kilo/AGENTS.md"], nota: "" },
+    Agente { id: "nodecode", nombre: "NodeCode", detectar: &[".nodecode"], config: &[".nodecode/config.jsonc"], formato: Formato::McpServidores, instrucciones: &[],
+        nota: "NodeCode le pasa al modelo las instrucciones que manda el servidor MCP al conectarse: no hace falta un archivo aparte. En NodeCode: `/mcp` para verlo." },
     Agente { id: "zed", nombre: "Zed", detectar: &["%APPDATA%/Zed", ".config/zed"], config: &["%APPDATA%/Zed/settings.json", ".config/zed/settings.json"], formato: Formato::Zed, instrucciones: &["%APPDATA%/Zed/AGENTS.md", ".config/zed/AGENTS.md"], nota: "" },
     Agente { id: "continue", nombre: "Continue", detectar: &[".continue"], config: &[".continue/config.yaml"], formato: Formato::SoloMostrar, instrucciones: &[],
         nota: "Agrega en ~/.continue/config.yaml:\n  mcpServers:\n    - name: brainhud\n      type: stdio\n      command: <BINARIO>\n      args: [\"mcp\"]" },
@@ -157,7 +161,7 @@ fn leer_json(p: &Path) -> anyhow::Result<Value> {
 /// La entrada del servidor en el formato del agente.
 fn entrada(f: Formato, bin: &str) -> Value {
     match f {
-        Formato::McpServers | Formato::Zed => json!({"command": bin, "args": ["mcp"]}),
+        Formato::McpServers | Formato::Zed | Formato::McpServidores => json!({"command": bin, "args": ["mcp"]}),
         Formato::Copilot => json!({"type": "stdio", "command": bin, "args": ["mcp"], "tools": ["*"]}),
         Formato::McpLocal => json!({"type": "local", "command": [bin, "mcp"], "enabled": true}),
         Formato::CodexToml | Formato::SoloMostrar => Value::Null,
@@ -186,14 +190,18 @@ fn registrar(ag: &Agente, archivo: &Path, bin: &str, quitar: bool) -> anyhow::Re
     let mut v = leer_json(archivo)?;
     let obj = v.as_object_mut().ok_or_else(|| anyhow::anyhow!("la raíz no es un objeto"))?;
     let clave = match ag.formato {
-        Formato::McpLocal => "mcp",
+        Formato::McpLocal | Formato::McpServidores => "mcp",
         Formato::Zed => "context_servers",
         _ => "mcpServers",
     };
     // OpenCode V2 anida los servidores en mcp.servers: se respeta lo que ya tenga el archivo.
-    let anidado = ag.formato == Formato::McpLocal && obj.get("mcp").and_then(|m| m.get("servers")).is_some();
+    let anidado = (ag.formato == Formato::McpLocal && obj.get("mcp").and_then(|m| m.get("servers")).is_some()) || ag.formato == Formato::McpServidores;
     let contenedor = obj.entry(clave).or_insert_with(|| json!({}));
-    let contenedor = if anidado { contenedor.get_mut("servers").unwrap() } else { contenedor };
+    let contenedor = if anidado {
+        contenedor.as_object_mut().ok_or_else(|| anyhow::anyhow!("`{clave}` no es un objeto"))?.entry("servers").or_insert_with(|| json!({}))
+    } else {
+        contenedor
+    };
     let mapa = contenedor.as_object_mut().ok_or_else(|| anyhow::anyhow!("`{clave}` no es un objeto"))?;
     let e = entrada(ag.formato, bin);
     let cambio = if quitar { mapa.remove("brainhud").is_some() } else if mapa.get("brainhud") != Some(&e) {
@@ -351,6 +359,26 @@ mod pruebas {
         registrar(ag, &oc, "/b", false).unwrap();
         let v: Value = serde_json::from_str(&fs::read_to_string(&oc).unwrap()).unwrap();
         assert_eq!(v["mcp"]["servers"]["brainhud"]["command"][1], "mcp");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn nodecode_mcp_servers() {
+        let tmp = std::env::temp_dir().join(format!("brainhud-inst4-{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        let f = tmp.join("config.jsonc");
+        fs::write(&f, r#"{"general":{"default_model":"x"},"mcp":{"servers":{"godot":{"command":"node","args":["a.js"],"enabled":false}}}}"#).unwrap();
+        let ag = AGENTES.iter().find(|a| a.id == "nodecode").unwrap();
+        assert_eq!(registrar(ag, &f, "/b/brainhud", false).unwrap(), "registrado");
+        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(v["mcp"]["servers"]["brainhud"]["args"][0], "mcp");
+        assert_eq!(v["mcp"]["servers"]["godot"]["command"], "node");
+        assert_eq!(v["general"]["default_model"], "x");
+        // Sin sección mcp todavía: se crea.
+        fs::write(&f, "{}").unwrap();
+        registrar(ag, &f, "/b", false).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(v["mcp"]["servers"]["brainhud"]["command"], "/b");
         let _ = fs::remove_dir_all(&tmp);
     }
 
