@@ -343,10 +343,6 @@ Cuenta como dependencia un import cuya ruta nombra la carpeta de una capa prohib
 comentarios ni textos) un **tipo** que solo esa capa define. Al editar, el hook avisa únicamente de lo que la edición
 agregó: una violación vieja no se repite en cada cambio.
 
-## Lo que sigue
-
-- Usos del grafo de referencias desde el árbol (sin comentarios ni textos), para un `impacto` aún más preciso.
-
 ## Licencia
 
 MIT. Autor: TheosKEK.
