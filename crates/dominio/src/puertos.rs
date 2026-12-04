@@ -135,6 +135,18 @@ pub trait ExtractorSimbolos {
     fn extraer(&self, lenguaje: Lenguaje, texto: &str) -> Vec<Simbolo>;
 }
 
+/// Lo que el médico necesita saber de los repositorios y archivos reales.
+pub trait LectorRepositorio {
+    /// Si la carpeta es un repositorio git.
+    fn es_repositorio(&self, raiz: &str) -> bool;
+    /// De estos hashes, los que existen como commit en el repositorio.
+    fn commits_existentes(&self, raiz: &str, hashes: &[String]) -> HashSet<String>;
+    /// Cuántas líneas tiene un archivo (`None` si no existe).
+    fn lineas(&self, ruta: &str) -> Option<usize>;
+    /// Busca en disco, dentro de `raiz`, un archivo que calce con `rel` (también fuera del índice).
+    fn buscar(&self, raiz: &str, rel: &str) -> Option<String>;
+}
+
 pub trait Reloj {
     fn ahora(&self) -> i64;
 }

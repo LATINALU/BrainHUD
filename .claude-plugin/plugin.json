@@ -1,7 +1,7 @@
 {
   "name": "brainhud",
   "displayName": "BrainHUD",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Memoria universal para agentes de IA: las memorias de tus agentes, las reglas de tus proyectos y el código de todos ellos, con permiso y en local.",
   "author": {
     "name": "TheosKEK"

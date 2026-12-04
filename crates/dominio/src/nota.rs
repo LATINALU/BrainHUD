@@ -257,10 +257,10 @@ mod pruebas {
 
     #[test]
     fn encabezado_con_metadata() {
-        let t = "---\nname: gym-app\ndescription: App del gym\nmetadata:\n  type: project\n---\n\nCuerpo [[otra-nota]] y [x](user_preferences.md)";
+        let t = "---\nname: tienda-app\ndescription: App de la tienda\nmetadata:\n  type: project\n---\n\nCuerpo [[otra-nota]] y [x](user_preferences.md)";
         let (e, cuerpo) = separar_encabezado(t);
-        assert_eq!(e.nombre.as_deref(), Some("gym-app"));
-        assert_eq!(e.descripcion.as_deref(), Some("App del gym"));
+        assert_eq!(e.nombre.as_deref(), Some("tienda-app"));
+        assert_eq!(e.descripcion.as_deref(), Some("App de la tienda"));
         assert_eq!(e.tipo.as_deref(), Some("project"));
         assert!(cuerpo.starts_with("Cuerpo"));
         assert_eq!(extraer_enlaces(cuerpo), vec!["otra-nota", "user_preferences"]);

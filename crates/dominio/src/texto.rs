@@ -353,7 +353,7 @@ fn charla() -> &'static HashSet<String> {
 }
 
 /// Palabras en minúscula y sin tildes, partidas por cualquier signo, sin partir identificadores
-/// por mayúsculas («GYM-APP» → gym, app; «TowerDefender» → towerdefender).
+/// por mayúsculas («TIENDA-APP» → tienda, app; «TorreDefensa» → torredefensa).
 pub fn palabras_sueltas(texto: &str) -> Vec<String> {
     texto
         .split(|c: char| !c.is_alphanumeric())

@@ -8,6 +8,7 @@ pub mod actividad;
 pub mod aprendizaje;
 pub mod arquitectura;
 pub mod busqueda;
+pub mod citas;
 pub mod errores;
 pub mod git;
 pub mod metricas;

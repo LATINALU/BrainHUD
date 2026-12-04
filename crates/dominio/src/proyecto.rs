@@ -56,7 +56,7 @@ impl Proyecto {
 }
 
 /// Proyectos que un texto nombra: el nombre del proyecto aparece como palabra
-/// (o como palabras seguidas: «Bullet in Hole» → bullet-in-hole, «GYM-APP» → gym).
+/// (o como palabras seguidas: «Run and Gun» → run-and-gun, «TIENDA-APP» → tienda).
 /// Nombres de menos de 3 letras o genéricos no cuentan.
 pub fn mencionados<'a>(texto: &str, proyectos: impl IntoIterator<Item = &'a Proyecto>) -> Vec<String> {
     let palabras: Vec<String> = crate::texto::palabras_sueltas(texto);

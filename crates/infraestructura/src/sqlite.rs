@@ -22,7 +22,7 @@ use brainhud_dominio::simbolo::{ArchivoCodigo, Lenguaje, Simbolo, SimboloUbicado
 use brainhud_dominio::texto::{indexable, ConsultaExpandida};
 use brainhud_dominio::{ErrorDominio, Resultado};
 
-const VERSION_ESQUEMA: i64 = 3;
+const VERSION_ESQUEMA: i64 = 4;
 
 const ESQUEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(clave TEXT PRIMARY KEY, valor TEXT);
@@ -157,8 +157,14 @@ impl AlmacenSqlite {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        if version != 0 && version != VERSION_ESQUEMA {
-            // Esquema viejo: se rearma (el índice se reconstruye solo; lo aprendido se pierde).
+        // Una base de un BrainHUD MÁS NUEVO no se toca: un binario viejo (un hook o un MCP que quedó
+        // corriendo de antes de actualizar) la usa tal cual en vez de rearmarla y borrar el índice.
+        if version > VERSION_ESQUEMA {
+            con.execute_batch(ESQUEMA).map_err(err)?;
+            return Ok(Self { con });
+        }
+        if version != 0 && version < VERSION_ESQUEMA {
+            // Esquema viejo: se rearma el índice (se reconstruye solo); lo aprendido (toques, lazos) queda.
             con.execute_batch(
                 "DROP TABLE IF EXISTS notas; DROP TABLE IF EXISTS notas_fts; DROP TABLE IF EXISTS proyectos;
                  DROP TABLE IF EXISTS simbolos; DROP TABLE IF EXISTS simbolos_fts; DROP TABLE IF EXISTS archivos;
@@ -945,5 +951,29 @@ impl RepositorioAprendizaje for AlmacenSqlite {
             self.con.execute("DELETE FROM lazos WHERE a=?1 AND b=?2", params![a, b]).map_err(err)?;
         }
         Ok(muertos.len())
+    }
+}
+
+#[cfg(test)]
+mod pruebas_esquema {
+    use super::*;
+
+    #[test]
+    fn una_base_mas_nueva_no_se_rearma() {
+        let tmp = std::env::temp_dir().join(format!("brainhud-esquema-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let a = AlmacenSqlite::abrir(&tmp).unwrap();
+            a.con.execute("INSERT INTO proyectos(id, nombre, raiz, descripcion, lenguajes) VALUES('p','p','/p','','[]')", []).unwrap();
+            // La escribió un BrainHUD más nuevo.
+            a.con.execute("UPDATE meta SET valor = ?1 WHERE clave = 'esquema'", params![(VERSION_ESQUEMA + 1).to_string()]).unwrap();
+        }
+        let b = AlmacenSqlite::abrir(&tmp).unwrap();
+        let n: i64 = b.con.query_row("SELECT COUNT(*) FROM proyectos", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "un binario viejo no debe borrar el índice de uno nuevo");
+        let v: String = b.con.query_row("SELECT valor FROM meta WHERE clave = 'esquema'", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, (VERSION_ESQUEMA + 1).to_string(), "ni bajarle la versión");
+        drop(b);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

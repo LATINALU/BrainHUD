@@ -62,7 +62,10 @@ nombre, le agrega una sección fechada.
   `project.godot`, `pyproject.toml`, `.csproj`, `go.mod`… es un proyecto. De su código saca funciones, métodos, clases,
   structs, traits, interfaces, componentes, señales y constantes, con firma, comentario de documentación y
   `archivo:línea-línea`. Lenguajes: Rust, TypeScript, JavaScript, Dart, GDScript, Python, C#, Go, Java, Kotlin, C, C++
-  y Lua. Respeta `.gitignore` y salta `node_modules`, `target`, `build`, `.godot`, `addons`, generados (`*.g.dart`,
+  y Lua, con **tree-sitter** (el árbol sintáctico real): final exacto de cada bloque, firmas de varias líneas, el
+  comentario de documentación correcto, el contenedor (clase, `impl`, el `class_name` de un script de Godot) y sin las
+  funciones locales que no son símbolos del archivo. Donde la gramática no entiende algo (sintaxis muy nueva), en esa
+  zona completa con expresiones regulares. Respeta `.gitignore` y salta `node_modules`, `target`, `build`, `.godot`, `addons`, generados (`*.g.dart`,
   `*.min.js`…) y minificados.
 - **Busca código para reutilizar** en español o en inglés: «guardar partida» encuentra `save_game`, «cobro» encuentra
   `payment` (diccionario de ~100 grupos de términos de programación). Parte `camelCase` y `snake_case`.
@@ -86,7 +89,9 @@ nombre, le agrega una sección fechada.
   números de línea, y con sus parecidas), la ficha del proyecto o el archivo con sus símbolos y su código. Las notas
   parecidas que no se nombran se unen con un hilo rosa punteado.
 - **Médico de la memoria:** enlaces rotos, memorias que `MEMORY.md` no lista, encabezados incompletos, índice que no
-  entra en las 200 líneas que Claude lee al arrancar, memorias casi iguales.
+  entra en las 200 líneas que Claude lee al arrancar, memorias casi iguales. **Contra git y el código:** commits citados
+  que no están en ningún repositorio, archivos de código que ya no existen, `archivo:línea` fuera del archivo y anclas
+  corridas (el símbolo que la nota nombra hoy está en otra línea). `brainhud salud` (`--rapido` sin git).
 
 ## Arquitectura (DDD)
 
@@ -96,7 +101,7 @@ crates/
                     búsqueda (puntaje, tramo, decisiones, código citado), aprendizaje, salud y puertos (traits)
   aplicacion/       casos de uso: Indexar (incremental y en paralelo), Sobre, BuscarCodigo, Proyectos, ArmarMapa,
                     RevisarSalud, RegistrarToque
-  infraestructura/  config, fuente en disco, extractores por regex, SQLite + FTS5
+  infraestructura/  config, fuente en disco, extractores (tree-sitter + regex), git, SQLite + FTS5
   cli/              binario `brainhud`: consola, servidor MCP (stdio), hooks y HUD web (hud/ + src/hud/)
 ```
 
@@ -308,8 +313,9 @@ agregó: una violación vieja no se repite en cada cambio.
 
 ## Lo que sigue
 
-- Médico con git (commits inexistentes, `archivo:línea` corridos).
-- Extractores con tree-sitter para los lenguajes donde la regex se queda corta.
+- Hooks para los agentes que ya los tienen (Codex, Gemini CLI, Antigravity, Cursor, Devin, Copilot): el contexto
+  automático y los avisos al editar, como en Claude Code.
+- Usos del grafo de referencias desde el árbol (sin comentarios ni textos), para un `impacto` aún más preciso.
 
 ## Licencia
 

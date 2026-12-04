@@ -83,6 +83,9 @@ enum Orden {
     Habilidades { consulta: Vec<String> },
     /// Revisa la salud de la memoria.
     Salud {
+        /// Sin revisar contra git (commits y anclas archivo:línea).
+        #[arg(long)]
+        rapido: bool,
         #[arg(long)]
         json: bool,
     },
@@ -416,8 +419,13 @@ fn correr(orden: Orden) -> Result<()> {
                 }
             }
         }
-        Orden::Salud { json } => {
-            let p = RevisarSalud { almacen: &app.almacen }.ejecutar().map_err(d)?;
+        Orden::Salud { json, rapido } => {
+            let mut p = RevisarSalud { almacen: &app.almacen }.ejecutar().map_err(d)?;
+            if !rapido {
+                let repos = brainhud_infraestructura::git::LectorGit::default();
+                p.extend(brainhud_aplicacion::medico::RevisarCitas { almacen: &app.almacen, repos: &repos }.ejecutar().map_err(d)?);
+                p.sort_by_key(|x| x.severidad);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&p)?);
             } else {

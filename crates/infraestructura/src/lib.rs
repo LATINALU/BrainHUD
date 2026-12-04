@@ -1,5 +1,6 @@
 //! Adaptadores de BrainHUD: configuración, disco, extractores de código y SQLite.
 
+pub mod arbol;
 pub mod config;
 pub mod extractores;
 pub mod fuente;

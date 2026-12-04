@@ -7,6 +7,7 @@ pub mod codigo;
 pub mod grafo;
 pub mod indexar;
 pub mod mapa;
+pub mod medico;
 pub mod parecidas;
 pub mod proyectos;
 pub mod reglas;

@@ -31,3 +31,75 @@ pub fn estado(carpeta: &Path) -> Option<EstadoGit> {
         None => e,
     })
 }
+
+/// El médico pregunta por commits y archivos con esto. Recuerda los archivos de cada proyecto
+/// que ya recorrió en disco (una sola pasada por proyecto).
+#[derive(Default)]
+pub struct LectorGit {
+    en_disco: std::sync::Mutex<std::collections::HashMap<String, std::collections::HashMap<String, Vec<String>>>>,
+}
+
+/// Carpetas que no se recorren al buscar en disco: dependencias y salidas pesadas.
+const PESADAS: &[&str] = &["node_modules", ".git", "target", "build", "dist", ".dart_tool", ".godot", ".next", "venv", ".venv", "__pycache__", "Pods", "obj", "bin"];
+
+impl brainhud_dominio::puertos::LectorRepositorio for LectorGit {
+    fn es_repositorio(&self, raiz: &str) -> bool {
+        Path::new(raiz).join(".git").exists()
+    }
+
+    fn commits_existentes(&self, raiz: &str, hashes: &[String]) -> std::collections::HashSet<String> {
+        use std::io::Write;
+        let mut out = std::collections::HashSet::new();
+        if hashes.is_empty() || !self.es_repositorio(raiz) {
+            return out;
+        }
+        // Una sola llamada por repo: `cat-file --batch-check` con todos los hashes.
+        let mut c = Command::new("git");
+        c.arg("-C").arg(raiz).args(["cat-file", "--batch-check"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        let Ok(mut hijo) = c.spawn() else { return out };
+        if let Some(mut entrada) = hijo.stdin.take() {
+            let pedido: String = hashes.iter().map(|h| format!("{h}^{{commit}}\n")).collect();
+            let _ = entrada.write_all(pedido.as_bytes());
+        }
+        let Ok(salida) = hijo.wait_with_output() else { return out };
+        let texto = String::from_utf8_lossy(&salida.stdout);
+        // Una línea por pedido, en orden: «<sha> commit <tamaño>» o «<pedido> missing».
+        for (h, l) in hashes.iter().zip(texto.lines()) {
+            if l.split_whitespace().nth(1) == Some("commit") {
+                out.insert(h.clone());
+            }
+        }
+        out
+    }
+
+    fn buscar(&self, raiz: &str, rel: &str) -> Option<String> {
+        let nombre = rel.rsplit('/').next()?.to_lowercase();
+        let mut cache = self.en_disco.lock().ok()?;
+        let mapa = cache.entry(raiz.to_string()).or_insert_with(|| {
+            // Sin respetar .gitignore: lo que se busca puede ser una salida o un ejemplo (fuera del índice).
+            let mut m: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+            let w = ignore::WalkBuilder::new(raiz)
+                .standard_filters(false)
+                .max_depth(Some(12))
+                .filter_entry(|e| !PESADAS.contains(&e.file_name().to_string_lossy().as_ref()))
+                .build();
+            for e in w.flatten() {
+                if e.file_type().is_some_and(|t| t.is_file()) {
+                    m.entry(e.file_name().to_string_lossy().to_lowercase()).or_default().push(crate::config::normalizar(e.path()));
+                }
+            }
+            m
+        });
+        mapa.get(&nombre)?.iter().find(|r| brainhud_dominio::citas::calza(rel, r)).cloned()
+    }
+
+    fn lineas(&self, ruta: &str) -> Option<usize> {
+        let b = std::fs::read(ruta).ok()?;
+        Some(b.iter().filter(|&&c| c == b'\n').count() + usize::from(!b.is_empty() && *b.last().unwrap() != b'\n'))
+    }
+}

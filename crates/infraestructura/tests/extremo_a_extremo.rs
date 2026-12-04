@@ -13,7 +13,7 @@ use brainhud_dominio::busqueda::Motivo;
 use brainhud_dominio::puertos::{FiltroCodigo, RepositorioProyectos};
 use brainhud_dominio::simbolo::{Lenguaje, TipoSimbolo};
 use brainhud_infraestructura::config::{normalizar, Config};
-use brainhud_infraestructura::extractores::ExtractorRegex;
+use brainhud_infraestructura::arbol::ExtractorArbol;
 use brainhud_infraestructura::fuente::FuenteDisco;
 use brainhud_infraestructura::permiso::Permiso;
 use brainhud_infraestructura::sqlite::AlmacenSqlite;
@@ -69,7 +69,7 @@ fn indexa_y_encuentra() {
     let (config, claude) = mundo(tmp.path());
     let fuente = FuenteDisco::new(config, None).con_carpeta_claude(claude).con_casa(tmp.path().join("casa"));
     let almacen = AlmacenSqlite::abrir(&tmp.path().join("datos").join("b.db")).unwrap();
-    let extractor = ExtractorRegex::new();
+    let extractor = ExtractorArbol::new();
     let indexar = Indexar { almacen: &almacen, fuente: &fuente, extractor: &extractor, solo_proyecto: None, hilos: 2 };
 
     let inf = indexar.ejecutar(&mut |_| {}).unwrap();
@@ -181,7 +181,7 @@ fn grafo_mapa_impacto_y_pruebas() {
     let config = Config { raices_proyectos: vec![normalizar(&raiz)], permiso: Some(Permiso::todo()), ..Config::default() };
     let fuente = FuenteDisco::new(config, None).con_carpeta_claude(tmp.path().join("sin-claude")).con_casa(tmp.path().join("casa"));
     let almacen = AlmacenSqlite::abrir(&tmp.path().join("b.db")).unwrap();
-    let extractor = ExtractorRegex::new();
+    let extractor = ExtractorArbol::new();
     Indexar { almacen: &almacen, fuente: &fuente, extractor: &extractor, solo_proyecto: None, hilos: 1 }
         .ejecutar(&mut |_| {})
         .unwrap();
@@ -255,4 +255,45 @@ Nunca borrar datos.
     assert!(docs.iter().any(|d| d.ruta.ends_with(".gemini/GEMINI.md")));
     assert!(!docs.iter().any(|d| d.ruta.contains("/claude/projects/")), "la memoria de Claude no se permitió");
     assert_eq!(fuente.proyectos().unwrap().len(), 2);
+}
+
+#[test]
+fn medico_compara_con_git_y_el_codigo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let raiz = tmp.path().join("escritorio");
+    let app = raiz.join("Tienda");
+    escribir(&app.join("Cargo.toml"), "[package]\nname = \"tienda\"\n");
+    // `cobrar` está en la línea 5; la nota dirá línea 1.
+    escribir(&app.join("src").join("caja.rs"), "// caja\n\n/// cobro\n\npub fn cobrar() {}\n");
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git").arg("-C").arg(&app).args(args).output().map(|o| o.status.success()).unwrap_or(false);
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "add", "."]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "uno"]);
+    let hash = String::from_utf8(std::process::Command::new("git").arg("-C").arg(&app).args(["rev-parse", "--short", "HEAD"]).output().unwrap().stdout).unwrap();
+    let hash = hash.trim();
+    let mem = tmp.path().join("claude").join("projects").join("p").join("memory");
+    escribir(
+        &mem.join("tienda_project.md"),
+        &format!(
+            "---\nname: tienda\ndescription: la Tienda\nmetadata:\n  type: project\n---\n\nCommit {hash} y el commit 1234abcd.\n`cobrar` en src/caja.rs:1\nVer src/caja.rs:99\nY src/borrado.rs que ya no está.\n"
+        ),
+    );
+    let config = Config { raices_proyectos: vec![normalizar(&raiz)], permiso: Some(Permiso::todo()), ..Config::default() };
+    let fuente = FuenteDisco::new(config, None).con_carpeta_claude(tmp.path().join("claude")).con_casa(tmp.path().join("casa"));
+    let almacen = AlmacenSqlite::abrir(&tmp.path().join("b.db")).unwrap();
+    Indexar { almacen: &almacen, fuente: &fuente, extractor: &ExtractorArbol::new(), solo_proyecto: None, hilos: 1 }
+        .ejecutar(&mut |_| {})
+        .unwrap();
+    let repos = brainhud_infraestructura::git::LectorGit::default();
+    let p = brainhud_aplicacion::medico::RevisarCitas { almacen: &almacen, repos: &repos }.ejecutar().unwrap();
+    let regla = |r: &str| p.iter().filter(|x| x.regla == r).map(|x| x.mensaje.clone()).collect::<Vec<_>>();
+    let commits = regla("commit_inexistente");
+    assert_eq!(commits.len(), 1, "{p:#?}");
+    assert!(commits[0].contains("1234abcd") && !commits[0].contains(hash), "el real no se acusa: {commits:?}");
+    assert!(regla("linea_fuera").iter().any(|m| m.contains("caja.rs:99")), "{p:#?}");
+    assert!(regla("ancla_corrida").iter().any(|m| m.contains("`cobrar`") && m.contains("línea 5")), "{p:#?}");
+    assert!(regla("archivo_inexistente").iter().any(|m| m.contains("src/borrado.rs")), "{p:#?}");
 }

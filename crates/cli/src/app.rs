@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use brainhud_aplicacion::indexar::{Indexar, InformeIndexado};
 use brainhud_dominio::puertos::{Reloj, RepositorioCodigo, RepositorioNotas};
 use brainhud_infraestructura::config::{carpeta_datos, normalizar, Config};
-use brainhud_infraestructura::extractores::ExtractorRegex;
+use brainhud_infraestructura::arbol::ExtractorArbol;
 use brainhud_infraestructura::fuente::FuenteDisco;
 use brainhud_infraestructura::sqlite::AlmacenSqlite;
 use brainhud_infraestructura::RelojSistema;
@@ -77,7 +77,7 @@ impl App {
         let fuente = FuenteDisco::new(self.config.clone(), Self::skills_propias())
             .con_carpetas_vistas(self.carpetas_vistas())
             .con_datos(self.datos.clone());
-        let extractor = ExtractorRegex::new();
+        let extractor = ExtractorArbol::new();
         let hilos = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(12);
         let caso = Indexar { almacen: &self.almacen, fuente: &fuente, extractor: &extractor, solo_proyecto: solo, hilos };
         let inf = caso.ejecutar(progreso).map_err(|e| anyhow::anyhow!("{e}"))?;
