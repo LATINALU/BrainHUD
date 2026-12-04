@@ -10,13 +10,14 @@
   instálalo desde su repositorio. Sin él, las skills se ven en el cerebelo pero no pueden correr.
 - No se copió `vendor/unslop-text` (otro proyecto empaquetado aparte).
 
-## anatomy (skill `anatomy` y hologramas del HUD)
+## ECC (Everything Claude Code) — no se copia nada
 
-- Origen: https://github.com/wheresryan22/anatomy
-- Commit copiado: `1482e8469b0a9e0d8cc18ea2740a01423d29ae80`
-- Licencia: MIT, Copyright (c) 2026 Ryan. Texto completo en `skills/anatomy/LICENSE`.
-- Copiado sin cambios: `SKILL.md`, `references/`, `kit/`, `scripts/` (sin sus pruebas `*.test.mjs`) y las fuentes de
-  `examples/` (sin los PDF ni las páginas generadas, salvo `push-button`, `dial-indicator` y `desk-computer`, que el HUD
-  muestra como hologramas de ejemplo). Necesita Node 20.10+ y, para sus verificaciones, Chrome o Chromium.
-- `skills/anatomy/examples/reactor-nucleo/` NO viene de anatomy: es un ejemplo propio de BrainHUD hecho con su kit
-  (el modelo que sale al pedir «explícame en 3D cómo funciona el núcleo de un reactor»).
+- Origen: https://github.com/affaan-m/ECC (MIT). Plugin aparte: BrainHUD no trae su código.
+- BrainHUD solo **lee** lo que ECC deja en disco si está instalado: instintos (`ecc-homunculus/…/instincts`) y
+  costos (`~/.claude/metrics/costs.jsonl`). El formato se interpreta en `crates/dominio/src/ecc.rs`.
+
+## CLI-Anything — no se copia nada
+
+- Origen: https://github.com/HKUDS/CLI-Anything (Apache-2.0). Plugin aparte (`cli-anything@cli-anything`).
+- BrainHUD solo comprueba que esté instalado y ofrece instalarlo (`brainhud dependencias`).
+

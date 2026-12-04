@@ -2,10 +2,14 @@
 
 pub mod arbol;
 pub mod config;
+pub mod dependencias;
+pub mod disco;
+pub mod ecc;
 pub mod extractores;
 pub mod fuente;
 pub mod git;
 pub mod permiso;
+pub mod rachas;
 pub mod sqlite;
 
 use brainhud_dominio::puertos::Reloj;

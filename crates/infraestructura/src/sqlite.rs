@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS aportes(
     rutas TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS aportes_cuando ON aportes(cuando);
+CREATE INDEX IF NOT EXISTS aportes_sesion ON aportes(sesion, cuando);
 
 CREATE TABLE IF NOT EXISTS lazos(
     a TEXT NOT NULL,
@@ -250,40 +251,6 @@ impl AlmacenSqlite {
     }
 
     /// Anota lo que BrainHUD le entregó a Claude (y poda lo de hace más de 30 días).
-    pub fn registrar_aporte(&self, a: &brainhud_dominio::metricas::Aporte) -> Resultado<()> {
-        let rutas = serde_json::to_string(&a.rutas).unwrap_or_else(|_| "[]".into());
-        self.con
-            .execute(
-                "INSERT INTO aportes(sesion, cuando, tipo, detalle, caracteres, rutas) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![a.sesion, a.cuando, a.tipo.como_texto(), a.detalle, a.caracteres as i64, rutas],
-            )
-            .map_err(err)?;
-        self.con.execute("DELETE FROM aportes WHERE cuando < ?1", params![a.cuando - 30 * 86_400]).map_err(err)?;
-        Ok(())
-    }
-
-    pub fn aportes_desde(&self, desde: i64) -> Resultado<Vec<brainhud_dominio::metricas::Aporte>> {
-        use brainhud_dominio::metricas::{Aporte, TipoAporte};
-        let mut st = self
-            .con
-            .prepare("SELECT sesion, cuando, tipo, detalle, caracteres, rutas FROM aportes WHERE cuando >= ?1 ORDER BY cuando")
-            .map_err(err)?;
-        let filas = st
-            .query_map(params![desde], |r| {
-                let tipo: String = r.get(2)?;
-                let rutas: String = r.get(5)?;
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, tipo, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, rutas))
-            })
-            .map_err(err)?;
-        let mut out = Vec::new();
-        for f in filas {
-            let (sesion, cuando, tipo, detalle, caracteres, rutas) = f.map_err(err)?;
-            let Some(tipo) = TipoAporte::desde_texto(&tipo) else { continue };
-            out.push(Aporte { sesion, cuando, tipo, detalle, caracteres: caracteres as usize, rutas: serde_json::from_str(&rutas).unwrap_or_default() });
-        }
-        Ok(out)
-    }
-
     /// Anota lo que hace Claude (para animar el HUD; no se aprende de esto).
     pub fn registrar_actividad(&self, a: &Actividad) -> Resultado<()> {
         let rutas = serde_json::to_string(&a.rutas).unwrap_or_else(|_| "[]".into());
@@ -323,6 +290,53 @@ impl AlmacenSqlite {
         let mut v: Vec<(i64, Actividad)> = filas.collect::<rusqlite::Result<_>>().map_err(err)?;
         v.reverse();
         Ok(v)
+    }
+}
+
+impl brainhud_dominio::puertos::RepositorioAportes for AlmacenSqlite {
+    fn registrar_aporte(&self, a: &brainhud_dominio::metricas::Aporte) -> Resultado<()> {
+        let rutas = serde_json::to_string(&a.rutas).unwrap_or_else(|_| "[]".into());
+        self.con
+            .execute(
+                "INSERT INTO aportes(sesion, cuando, tipo, detalle, caracteres, rutas) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![a.sesion, a.cuando, a.tipo.como_texto(), a.detalle, a.caracteres as i64, rutas],
+            )
+            .map_err(err)?;
+        self.con.execute("DELETE FROM aportes WHERE cuando < ?1", params![a.cuando - 30 * 86_400]).map_err(err)?;
+        Ok(())
+    }
+
+    fn aportes_desde(&self, desde: i64) -> Resultado<Vec<brainhud_dominio::metricas::Aporte>> {
+        use brainhud_dominio::metricas::{Aporte, TipoAporte};
+        let mut st = self
+            .con
+            .prepare("SELECT sesion, cuando, tipo, detalle, caracteres, rutas FROM aportes WHERE cuando >= ?1 ORDER BY cuando")
+            .map_err(err)?;
+        let filas = st
+            .query_map(params![desde], |r| {
+                let tipo: String = r.get(2)?;
+                let rutas: String = r.get(5)?;
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, tipo, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, rutas))
+            })
+            .map_err(err)?;
+        let mut out = Vec::new();
+        for f in filas {
+            let (sesion, cuando, tipo, detalle, caracteres, rutas) = f.map_err(err)?;
+            let Some(tipo) = TipoAporte::desde_texto(&tipo) else { continue };
+            out.push(Aporte { sesion, cuando, tipo, detalle, caracteres: caracteres as usize, rutas: serde_json::from_str(&rutas).unwrap_or_default() });
+        }
+        Ok(out)
+    }
+
+    fn entregado_en_sesion(&self, sesion: &str, desde: i64) -> Resultado<usize> {
+        self.con
+            .query_row(
+                "SELECT COALESCE(SUM(caracteres), 0) FROM aportes WHERE sesion = ?1 AND cuando >= ?2",
+                params![sesion, desde],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .map_err(err)
     }
 }
 

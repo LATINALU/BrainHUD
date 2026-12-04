@@ -1602,7 +1602,7 @@ async function cargarSalud() {
   poner($('#salud'), ...(p.length ? p.map((x) => filaNodo(x.ruta, el('span', { class: 'sev-' + x.severidad }, `${x.regla.replace('_', ' ')} · ${base(x.ruta)}`), x.mensaje)) : [el('div', { class: 'vacio' }, 'Nada que revisar.')]));
 }
 
-const NOMBRE_APORTE = { pedido: 'Contexto de pedidos', inicio: 'Inicio de sesión', skill: 'Antes de skills', edicion: 'Al editar', guardian: 'Guardián', consulta: 'Consultas MCP' };
+const NOMBRE_APORTE = { pedido: 'Contexto de pedidos', inicio: 'Inicio de sesión', skill: 'Antes de skills', edicion: 'Al editar', guardian: 'Guardián', consulta: 'Consultas MCP', lectura: 'Antes de leer' };
 const miles = (n) => n >= 10000 ? (n / 1000).toFixed(0) + ' k' : n >= 1000 ? (n / 1000).toFixed(1) + ' k' : String(n);
 
 async function cargarMetricas() {
@@ -1616,6 +1616,7 @@ async function cargarMetricas() {
     tile(acierto == null ? '—' : acierto + ' %', `acierto · ${m.rutas_usadas}/${m.rutas_entregadas}`, acierto == null ? '' : acierto >= 40 ? 'bien' : 'ojo', 'Notas y archivos entregados que Claude leyó o editó después en la misma sesión.'),
     tile(callados == null ? '—' : callados + ' %', `pedidos sin costo · ${m.pedidos_callados}/${pedidos}`, '', 'Pedidos de charla o sin tema conocido: BrainHUD no agregó nada.'),
     tile(String(m.avisos_guardian), `guardián · ${m.avisos_edicion} avisos al editar`, m.avisos_guardian ? 'ojo' : '', 'Ediciones que rompían una regla de arquitectura del proyecto.'),
+    ...(m.costos ? [tile('US$ ' + m.costos.usd.toFixed(2), `gasto · caché ${Math.round(m.costos.tasa_cache * 100)} %`, '', `Lo que costaron ${m.costos.sesiones} sesiones de Claude según ECC (cost-tracker). La caché alta abarata: lo que BrainHUD inyecta no debería romperla.`)] : []),
   )];
   if (m.por_dia.length) {
     const max = Math.max(...m.por_dia.map((d) => d[1]), 1);
@@ -1898,22 +1899,14 @@ function refrescarLuego(ms = 6000) {
 
 // Una sola pestaña tiene la conexión en vivo y reparte los eventos a las demás. Chrome deja 6 conexiones
 // por servidor entre TODAS las pestañas: con 6 HUD abiertos, cada uno con su EventSource, nada más cargaba
-// (ni la página ni las figuras). La pestaña que tiene el candado conecta; si se cierra, otra toma el relevo.
+// (ni la página). La pestaña que tiene el candado conecta; si se cierra, otra toma el relevo.
 const CANAL = 'BroadcastChannel' in window ? new BroadcastChannel('brainhud-eventos') : null;
-let tFiguras = 0;
-function figurasLuego() {
-  clearTimeout(tFiguras);
-  tFiguras = setTimeout(() => cargarFiguras().catch(() => {}), 1200);
-}
 function manejarEvento(tipo, datos) {
   if (tipo === 'actividad') {
     recibirActividad(datos);
-    // Un build de anatomy corre por terminal: la figura puede estar lista.
-    if (datos.tipo === 'herramienta') figurasLuego();
   } else if (tipo === 'toque') {
     recibirToque(datos);
     refrescarLuego();
-    if (/\.html?$/i.test(datos.ruta || '')) figurasLuego();
   }
   else if (tipo === 'indexado') {
     aviso('Índice actualizado');
@@ -2042,73 +2035,6 @@ function medirLados() {
     $('#lado-ia').hidden = !v;
   }
 }
-
-// ── Holograma 3D (anatomy): una ventana sobre el cerebro ─────────────────────────────────────
-// Cuando un agente termina un modelo (el usuario pidió que le explicara algo en 3D), se abre sola con él.
-// «Holo 3D» (o la tecla H) la abre a mano con la lista. Cada figura corre en un iframe aislado (sin red).
-const H = { figuras: [], actual: '', vistas: null };
-const urlFigura = (ruta) => '/figura?ruta=' + encodeURIComponent(ruta);
-function mostrarFigura(ruta, recargar = false) {
-  H.actual = ruta;
-  const f = H.figuras.find((x) => x.ruta === ruta);
-  $('#holo-vacio').hidden = !!f;
-  const v = $('#holo-grande-vista');
-  if (!f) { v.removeAttribute('src'); delete v.dataset.ruta; return; }
-  if (recargar || v.dataset.ruta !== ruta) { v.dataset.ruta = ruta; v.src = urlFigura(ruta) + (recargar ? '&v=' + Date.now() : ''); }
-  $('#holo-lista').value = ruta;
-  $('#holo-grande-titulo').textContent = 'HOLO 3D · ' + f.titulo.toUpperCase();
-  $('#holo-nota').textContent = (f.ejemplo ? 'ejemplo de la skill · ' : '') + f.ruta;
-}
-function abrirHolo(ruta, recargar = false) {
-  $('#holo-grande').hidden = false;
-  mostrarFigura(ruta || H.actual || (H.figuras[0] && H.figuras[0].ruta) || '', recargar);
-}
-function cerrarHolo() {
-  $('#holo-grande').hidden = true;
-  // Sin la ventana a la vista, la figura no sigue gastando: se descarga.
-  const v = $('#holo-grande-vista');
-  v.removeAttribute('src');
-  delete v.dataset.ruta;
-}
-async function cargarFiguras() {
-  const lista = await api('/api/figuras');
-  H.figuras = lista;
-  $('#holo-cuenta').textContent = lista.length ? `· ${lista.length}` : '';
-  poner($('#holo-lista'), ...lista.map((f) => el('option', { value: f.ruta }, (f.ejemplo ? '◇ ' : '◆ ') + f.titulo)));
-  // Un modelo del usuario que no estaba la vez anterior: se abre solo (no al cargar la página).
-  const nuevas = lista.filter((f) => !f.ejemplo && H.vistas && !H.vistas.has(f.ruta + '@' + f.cuando));
-  H.vistas = new Set(lista.map((f) => f.ruta + '@' + f.cuando));
-  if (nuevas.length) {
-    abrirHolo(nuevas[0].ruta, true); // también si es un modelo rehecho (misma ruta, otra fecha)
-    aviso('Modelo 3D listo: ' + nuevas[0].titulo);
-  } else if (!$('#holo-grande').hidden) {
-    $('#holo-lista').value = H.actual;
-  }
-}
-$('#holo-lista').addEventListener('change', (ev) => mostrarFigura(ev.target.value));
-$('#btn-holo').addEventListener('click', () => ($('#holo-grande').hidden ? abrirHolo() : cerrarHolo()));
-$('#holo-cerrar').addEventListener('click', cerrarHolo);
-$('#holo-grande').addEventListener('click', (ev) => { if (ev.target.id === 'holo-grande') cerrarHolo(); });
-document.addEventListener('keydown', (ev) => {
-  const escribiendo = ev.target.matches && ev.target.matches('input, textarea, select');
-  if (ev.key === 'Escape' && !$('#holo-grande').hidden) cerrarHolo();
-  else if (!escribiendo && (ev.key === 'h' || ev.key === 'H') && !ev.ctrlKey && !ev.metaKey && !ev.altKey) $('#btn-holo').click();
-});
-async function explicarConAnatomy() {
-  const tema = $('#holo-tema').value.trim();
-  if (!tema) { $('#holo-nota').textContent = 'Escribe qué quieres que te explique en 3D.'; $('#holo-tema').focus(); return; }
-  const cmd = `/brainhud:anatomy ${tema}, interactiva`;
-  try {
-    await navigator.clipboard.writeText(cmd);
-    $('#holo-nota').textContent = 'Copiado: pégalo en tu editor de IA. El modelo se abrirá aquí solo al terminar.';
-  } catch (_) {
-    $('#holo-tema').value = cmd;
-    $('#holo-tema').select();
-    $('#holo-nota').textContent = 'Copia el comando (Ctrl+C) y pégalo en tu editor de IA.';
-  }
-}
-$('#holo-explicar').addEventListener('click', explicarConAnatomy);
-$('#holo-tema').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') explicarConAnatomy(); });
 
 async function cargarSesion() {
   const d = await api('/api/sesion');
@@ -2460,8 +2386,6 @@ async function iniciar() {
   setInterval(() => cargarSesion().catch(() => {}), 15000);
   cargarAgentes().catch(() => {});
   setInterval(() => cargarAgentes().catch(() => {}), 10000);
-  cargarFiguras().catch(() => {});
-  setInterval(() => cargarFiguras().catch(() => {}), 15000);
   setInterval(cargarEstado, 30000);
   setInterval(cargarMetricas, 30000);
 }

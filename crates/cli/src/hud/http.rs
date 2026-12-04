@@ -134,22 +134,6 @@ pub fn responder(s: &mut TcpStream, codigo: u16, tipo: &str, cuerpo: &[u8], extr
     s.flush()
 }
 
-/// Una figura de anatomy, para un iframe del HUD: corre en un origen opaco (sandbox), sin red ni acceso al
-/// HUD, con sus scripts y estilos en línea (así las arma el kit). Solo el HUD puede enmarcarla.
-pub fn figura(s: &mut TcpStream, cuerpo: &[u8]) -> io::Result<()> {
-    let c = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
-         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; \
-         style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; \
-         form-action 'none'; frame-ancestors 'self'\r\n\r\n",
-        cuerpo.len()
-    );
-    s.write_all(c.as_bytes())?;
-    s.write_all(cuerpo)?;
-    s.flush()
-}
-
 pub fn json(s: &mut TcpStream, codigo: u16, v: &impl serde::Serialize) -> io::Result<()> {
     let cuerpo = serde_json::to_vec(v).unwrap_or_else(|_| b"null".to_vec());
     responder(s, codigo, "application/json; charset=utf-8", &cuerpo, &[])

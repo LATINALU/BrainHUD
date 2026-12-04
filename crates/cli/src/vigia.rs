@@ -258,9 +258,6 @@ pub fn lanzar(cliente: String, carpetas: Vec<PathBuf>) {
                 };
                 let sesion = format!("agente:{}", quienes.into_iter().collect::<Vec<_>>().join("+"));
                 anotado.insert(ruta.clone(), Instant::now());
-                if accion != Accion::Leer && baja.ends_with(".html") {
-                    crate::figuras::anotar(&app.datos, Path::new(&ruta), app.ahora());
-                }
                 rachas.insert(id.clone(), Instant::now());
                 let _ = RegistrarToque { almacen: &app.almacen }.ejecutar(&sesion, &ruta, accion, app.ahora());
             }

@@ -305,6 +305,10 @@ impl FuenteConocimiento for FuenteDisco {
                 }
             }
         }
+        // Instintos aprendidos por ECC (si está instalado y la persona lo permitió).
+        if permiso.memoria("ecc") {
+            out.extend(crate::ecc::EccDisco::del_sistema().documentos_instintos());
+        }
         // Documentación de cada proyecto.
         for p in self.proyectos()? {
             self.documentos_de_proyecto(&p, &mut out);

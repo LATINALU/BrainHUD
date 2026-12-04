@@ -374,28 +374,3 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .regla li { margin: 4px 0; }
 .fila.evento { cursor: default; }
 
-/* Holograma 3D de anatomy: una ventana sobre el cerebro (se abre sola con cada modelo nuevo, o con «Holo 3D»). */
-.holo-grande { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(1, 6, 12, 0.55); backdrop-filter: blur(2px); }
-.holo-grande[hidden] { display: none; }
-.holo-grande-marco { position: relative; width: min(1100px, 74%); height: min(780px, 88%); display: flex; flex-direction: column; gap: 6px; padding: 10px;
-  background: linear-gradient(180deg, rgba(4, 14, 26, 0.92), rgba(3, 9, 18, 0.84)); border: 1px solid rgba(80, 220, 255, 0.35);
-  font-family: var(--mono); font-size: 11px; color: #cdeffa; }
-.holo-grande-marco::before, .holo-grande-marco::after { content: ''; position: absolute; width: 22px; height: 22px; border: 1px solid rgba(80, 220, 255, 0.85); }
-.holo-grande-marco::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
-.holo-grande-marco::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
-.holo-grande-marco .hud-rotulo button { background: none; border: 0; color: #9be9ff; font: inherit; cursor: pointer; }
-.holo-barra { display: grid; grid-template-columns: minmax(160px, 260px) 1fr auto; gap: 6px; }
-.holo-lista, .holo-barra input { min-width: 0; background: rgba(6, 20, 34, 0.85); color: #dff7ff; border: 1px solid rgba(80, 220, 255, 0.25); font: inherit; font-size: 11px; padding: 3px 6px; }
-.holo-barra button { background: rgba(10, 34, 52, 0.75); color: #9be9ff; border: 1px solid rgba(80, 220, 255, 0.4); font: inherit; font-size: 10px; letter-spacing: 1px; padding: 3px 10px; cursor: pointer; }
-.holo-barra button:hover { background: rgba(34, 140, 180, 0.35); color: #eafcff; }
-.holo-vista-caja { position: relative; flex: 1; min-height: 0; border: 1px solid rgba(80, 220, 255, 0.3); background: #0b0b0b; overflow: hidden; }
-.holo-vista-caja iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #0b0b0b; }
-/* Rejilla de holograma: fija y tenue, sin destellos; no tapa los clics de la figura. */
-.holo-rejilla { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
-  background:
-    repeating-linear-gradient(0deg, rgba(80, 220, 255, 0.045) 0 1px, transparent 1px 3px),
-    radial-gradient(ellipse at center, transparent 58%, rgba(34, 211, 238, 0.14) 100%);
-  box-shadow: inset 0 0 0 1px rgba(80, 220, 255, 0.22), inset 0 0 24px rgba(34, 211, 238, 0.12); }
-.holo-vacio { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: rgba(170, 225, 240, 0.7); }
-.holo-nota { min-height: 13px; font-size: 10px; color: rgba(150, 210, 225, 0.65); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#holo-cuenta { opacity: 0.7; font-size: 0.85em; }

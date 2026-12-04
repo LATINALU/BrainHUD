@@ -1,5 +1,6 @@
 //! Arma las piezas: carpeta de datos, config, almacén, fuente y extractor.
 
+use brainhud_dominio::puertos::RepositorioAportes;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -42,6 +43,20 @@ impl App {
             .map(|(_, t)| t)
             .collect();
         Ok(brainhud_dominio::metricas::calcular(&aportes, &toques, desde))
+    }
+
+    /// Lo que gastaron las sesiones de Claude en los últimos `dias` días, según ECC (si lo midió).
+    pub fn costos(&self, dias: i64) -> Option<brainhud_dominio::ecc::ResumenCostos> {
+        let ecc = brainhud_infraestructura::ecc::EccDisco::del_sistema();
+        let desde = self.ahora() - dias.max(1) * 86_400;
+        brainhud_aplicacion::costos::ResumirCostos { fuente: &ecc }.ejecutar(desde).ok().flatten()
+    }
+
+    /// Métricas propias y, si ECC midió el gasto, los costos (`costos`), en un solo JSON.
+    pub fn metricas_json(&self, dias: i64) -> anyhow::Result<serde_json::Value> {
+        let mut v = serde_json::to_value(self.metricas(dias)?)?;
+        v["costos"] = serde_json::to_value(self.costos(dias))?;
+        Ok(v)
     }
 
     /// Carpeta raíz de un proyecto por su id (vacía si no se conoce).

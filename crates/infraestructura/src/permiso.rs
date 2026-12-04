@@ -48,6 +48,8 @@ pub const FUENTES: &[Fuente] = &[
     Fuente { id: "opencode", nombre: "OpenCode", rutas: &[".config/opencode/AGENTS.md"] },
     Fuente { id: "windsurf", nombre: "Windsurf", rutas: &[".codeium/windsurf/memories/"] },
     Fuente { id: "cline", nombre: "Cline", rutas: &["Documents/Cline/Rules/"] },
+    // Instintos aprendidos por ECC (Everything Claude Code); los lee `crate::ecc::EccDisco`.
+    Fuente { id: "ecc", nombre: "ECC (instintos aprendidos)", rutas: &[] },
 ];
 
 /// Archivos de instrucciones que los agentes leen dentro de cada proyecto (relativos a su raíz).
@@ -108,6 +110,14 @@ pub fn candidatos(permiso: Option<Permiso>) -> Candidatos {
                 .iter()
                 .map(|m| fs::read_dir(m).map(|rd| rd.flatten().count()).unwrap_or(0))
                 .sum::<usize>();
+        }
+        if f.id == "ecc" {
+            let ecc = crate::ecc::EccDisco::del_sistema();
+            n += ecc.documentos_instintos().len();
+            // Con ECC instalado se ofrece aunque todavía no haya aprendido nada.
+            if n == 0 && ecc.instalado() {
+                memorias.push((f.id.to_string(), f.nombre.to_string(), 0));
+            }
         }
         if n > 0 {
             memorias.push((f.id.to_string(), f.nombre.to_string(), n));

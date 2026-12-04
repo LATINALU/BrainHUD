@@ -4,8 +4,11 @@
 pub mod aprender;
 pub mod arquitectura;
 pub mod codigo;
+pub mod costos;
+pub mod dependencias;
 pub mod grafo;
 pub mod indexar;
+pub mod lectura;
 pub mod mapa;
 pub mod medico;
 pub mod parecidas;

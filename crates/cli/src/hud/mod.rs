@@ -324,23 +324,6 @@ fn atender(e: &Estado, mut s: TcpStream) -> std::io::Result<()> {
         ("GET", "/cerebro3d.js") => http::responder(&mut s, 200, "text/javascript; charset=utf-8", CEREBRO3D_JS.as_bytes(), &[]),
         ("GET", "/app.css") => http::responder(&mut s, 200, "text/css; charset=utf-8", APP_CSS.as_bytes(), &[]),
         ("GET", "/icono.svg") => http::responder(&mut s, 200, "image/svg+xml", ICONO.as_bytes(), &[]),
-        ("GET", "/figura") => {
-            if !autorizado {
-                return http::error(&mut s, 401, "falta la clave");
-            }
-            // Solo se sirve un archivo que esté en la lista de figuras (nunca una ruta cualquiera).
-            let pedida = p.param("ruta").unwrap_or("");
-            // Sin el candado de la app: una figura no toca la base y la página pide cosas pesadas a la vez.
-            let datos = brainhud_infraestructura::config::carpeta_datos();
-            let lista = crate::figuras::listar(&datos, App::skills_propias().as_deref());
-            let Some(f) = lista.iter().find(|f| f.ruta == pedida) else {
-                return http::error(&mut s, 404, "no es una figura conocida");
-            };
-            match std::fs::read(&f.ruta) {
-                Ok(b) if b.len() as u64 <= crate::figuras::TOPE => http::figura(&mut s, &b),
-                _ => http::error(&mut s, 404, "no pude leer la figura"),
-            }
-        }
         (_, r) if r.starts_with("/api/") => {
             if !autorizado {
                 return http::error(&mut s, 401, "falta la clave: abrí el HUD con `brainhud hud`");
@@ -361,10 +344,6 @@ fn atender(e: &Estado, mut s: TcpStream) -> std::io::Result<()> {
                     return http::responder(&mut s, 204, "text/plain", b"", &[]);
                 }
                 return eventos(e, s);
-            }
-            if r == "/api/figuras" {
-                let lista = crate::figuras::listar(&brainhud_infraestructura::config::carpeta_datos(), App::skills_propias().as_deref());
-                return http::json(&mut s, 200, &lista);
             }
             let r = r.to_string();
             let respuesta = {
@@ -466,7 +445,7 @@ fn api(e: &Estado, app: &App, p: &Pedido, ruta: &str) -> Result<Option<serde_jso
         }
         ("GET", "/api/metricas") => {
             let dias = p.param("dias").and_then(|v| v.parse::<i64>().ok()).unwrap_or(7).clamp(1, 30);
-            serde_json::to_value(app.metricas(dias)?)?
+            app.metricas_json(dias)?
         }
         ("GET", "/api/salud") => serde_json::to_value(RevisarSalud { almacen: &app.almacen }.ejecutar().map_err(d)?)?,
         ("GET", "/api/aprendido") => serde_json::to_value(app.almacen.lazos_mas_fuertes(ahora, 40).map_err(d)?)?,

@@ -26,6 +26,8 @@ pub enum TipoAporte {
     Guardian,
     /// Lo que devolvió una herramienta MCP (detalle = cuál).
     Consulta,
+    /// Antes de leer o buscar: mapa del archivo grande o resultados del índice (detalle = herramienta).
+    Lectura,
 }
 
 impl TipoAporte {
@@ -38,6 +40,7 @@ impl TipoAporte {
             Self::Edicion => "edicion",
             Self::Guardian => "guardian",
             Self::Consulta => "consulta",
+            Self::Lectura => "lectura",
         }
     }
 
@@ -50,6 +53,7 @@ impl TipoAporte {
             "edicion" => Self::Edicion,
             "guardian" => Self::Guardian,
             "consulta" => Self::Consulta,
+            "lectura" => Self::Lectura,
             _ => return None,
         })
     }

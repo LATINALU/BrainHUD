@@ -44,9 +44,12 @@ sin abrir otra pestaña si ya hay una. Se apaga con `brainhud abrir-hud off` o c
 | Zed (`zed`) | `context_servers` en su `settings.json` | `AGENTS.md` de Zed |
 | Continue (`continue`) | muestra el bloque YAML para pegar | — |
 
-Nunca reemplaza un archivo: lee lo que hay, agrega solo la entrada `brainhud`, guarda un `.brainhud-respaldo` la
-primera vez y, si el archivo tiene comentarios (JSONC), no lo toca y te muestra el bloque para pegarlo. Lo que deja en
-las instrucciones va entre marcas `<!-- brainhud -->`; `brainhud instalar --quitar` lo deshace. El binario se copia a
+Nunca reemplaza un archivo: lee lo que hay, agrega solo la entrada `brainhud`, guarda un `.brainhud-respaldo` del
+original la primera vez y escribe de forma atómica (archivo temporal + renombrar: un corte nunca deja una
+configuración a medias). Si el archivo tiene comentarios (JSONC) no lo toca y te muestra el bloque para pegarlo. Lo
+que deja en las instrucciones va entre marcas `<!-- brainhud -->`. `brainhud desinstalar` lo quita de todos los
+agentes a la vez (`brainhud instalar <id> --quitar`, de uno): devuelve tu archivo original byte a byte y borra los
+que solo tenían lo de BrainHUD. El binario se copia a
 `~/.brainhud/bin` para que las configuraciones no dependan de dónde esté el repositorio. **Devin en la nube** no puede
 lanzar un programa de tu PC: usa Devin Local.
 
@@ -93,7 +96,13 @@ nombre, le agrega una sección fechada.
   «partes de lo mismo» (`historial` y `historial_2`) que no se nombran. Dos `README.md` de proyectos distintos se
   parecen a propósito (misma plantilla) y no cuentan.
 - **Contexto automático:** en cada pedido con al menos dos palabras de contenido, si la memoria conoce el tema
-  (relevancia ≥ `umbral_contexto`), le pasa a Claude un resumen de hasta 2500 caracteres.
+  (relevancia ≥ `umbral_contexto`), le pasa a Claude un resumen. Va con **presupuesto**: hasta 2 500 caracteres por
+  pedido y 40 000 por sesión (`presupuesto` en `config.json`). Si no cabe, se quitan notas **enteras** (nunca a mitad
+  de frase) y se avisa cuántas quedaron fuera; con la sesión llena, solo van las reglas del usuario.
+- **Antes de leer o buscar:** si Claude va a leer **entero** un archivo de más de 32 KB que el índice conoce, recibe
+  antes su mapa de símbolos con líneas para leer solo el tramo que necesita (una vez por archivo y sesión). A la
+  **tercera** lectura o búsqueda seguida sin editar ni ejecutar nada, el índice responde con lo que ya sabe del patrón
+  buscado (una vez por racha). El camino común no abre la base: solo un JSON de rachas en `~/.brainhud/rachas.json`.
 - **HUD visual:** `brainhud hud` (o `/brainhud:hud`) abre en el navegador el mapa en vivo: la memoria en el
   hemisferio izquierdo y los proyectos y su código en el derecho. Cada archivo que Claude lee o edita late en el mapa,
   el salto de uno a otro deja el camino de la charla y abajo corre el «río» de los últimos 10 minutos por sesión. Busca
@@ -169,7 +178,7 @@ memoria y una lista «Qué falta»). El HUD (`/brainhud:hud`) también lo explic
 | Proyectos y su ficha (con git en vivo) | `/brainhud:proyectos`, `/brainhud:proyectos mi-app` |
 | Orientarse en un proyecto | herramienta MCP `mapa_repo`, `brainhud mapa <proyecto>`: los archivos centrales y lo que exponen en ~1 500 tokens |
 | Quién se entera si cambio algo | herramienta MCP `impacto`, `brainhud impacto <símbolo>` |
-| Cuánto cuesta y cuánto aporta | `brainhud metricas`, panel **Rendimiento** del HUD |
+| Cuánto cuesta y cuánto aporta | `brainhud metricas`, panel **Rendimiento** del HUD (con el gasto en US$ si ECC lo mide) |
 | Guardián de arquitectura | herramienta MCP `arquitectura`, `brainhud arquitectura <proyecto> [--proponer]`; al editar avisa solo si la edición rompe una regla |
 | Qué pruebas correr tras un cambio | herramienta MCP `pruebas`, `brainhud pruebas <proyecto> [archivos]` (sin archivos: lo que git tiene sin commit) |
 | Anotar algo reutilizable | `/brainhud:recordar …` |
@@ -194,6 +203,7 @@ Se apaga con `"regla_nucleo": false` en `config.json`.
 ### Desinstalar
 
 ```
+brainhud desinstalar                      # de todos los demás agentes (MCP, instrucciones, comandos y hooks)
 claude plugin uninstall brainhud@brainhud
 claude plugin marketplace remove brainhud
 ```
@@ -258,6 +268,8 @@ cada arranque, así que una carpeta de código nueva se ve sola); `brainhud conf
 | `aprender` | `true` | Registrar lo que Claude lee y edita |
 | `carpetas_de_claude` | `true` | Sumar como proyectos las carpetas donde se usó Claude Code |
 | `regla_nucleo` | `true` | La regla del núcleo: BrainHUD antes que las skills (hooks de inicio y antes de cada skill) |
+| `presupuesto` | `{"por_pedido": 2500, "por_sesion": 40000}` | Topes del contexto automático, en caracteres |
+| `pedir_dependencias` | `true` | Al iniciar sesión, pedir que se instalen ECC y CLI-Anything si faltan |
 
 ## Privacidad
 
@@ -300,7 +312,9 @@ del guardián, respuesta de una herramienta MCP) se anota con su tamaño; un ped
 - **avisos** al editar y del guardián, y **consultas MCP** con lo que costó cada una;
 - **entregadas y nunca usadas**: candidatas a ruido, para ajustar la memoria o el umbral.
 
-Se guarda 30 días en la misma base (tabla `aportes`).
+Se guarda 30 días en la misma base (tabla `aportes`). Con [ECC](https://github.com/affaan-m/ECC) instalado, también
+el **gasto** que mide su `cost-tracker` (`~/.claude/metrics/costs.jsonl`): dólares, sesiones, modelo y cuánto de la
+entrada salió de la caché (lo que BrainHUD inyecta no debería bajarla).
 
 ## Guardián de arquitectura
 
@@ -337,18 +351,28 @@ agregó: una violación vieja no se repite en cada cambio.
 
 MIT. Autor: TheosKEK.
 
-## Explicaciones en 3D (anatomy)
+## Dependencias
 
-Pide a tu editor de IA que te explique algo en 3D («explícame en 3D cómo funciona el limitador de tokens»): BrainHUD
-le indica usar la skill `anatomy`, que arma un modelo isométrico interactivo (piezas que se mueven, se pulsan y
-giran), y **el HUD lo abre solo** en la ventana HOLO 3D sobre el cerebro cuando la página está escrita. El botón
-**Holo 3D** (o la tecla H) la abre a mano con todos los modelos y un campo para pedir uno nuevo. Cuentan los que un
-agente escribe o arma con su `build.mjs` y los de `~/.brainhud/figuras/`. Cada modelo corre aislado: sin red y sin
-acceso al HUD.
+BrainHUD es un proyecto propio en Rust: el binario corre solo. Para funcionar **al 100 %** se apoya en dos plugins de
+Claude Code, y al iniciar cada sesión revisa si están: si falta alguno, le pide al agente que te ofrezca instalarlo.
 
-## Skills de terceros incluidas
+| Dependencia | Para qué | Plugin | Requisitos que también se revisan |
+|---|---|---|---|
+| [ECC (Everything Claude Code)](https://github.com/affaan-m/ECC) | skills y agentes de calidad, hooks de seguridad, costo real por sesión e instintos aprendidos | `ecc@ecc` | sus paquetes npm (Claude Code no los instala por los `overrides` de su `package.json`) |
+| [CLI-Anything](https://github.com/HKUDS/CLI-Anything) | convertir programas con interfaz gráfica en CLIs que los agentes pueden usar | `cli-anything@cli-anything` | Python 3.10+ con `click`, `pytest`, `prompt_toolkit` |
 
-El plugin trae, además de las suyas, las skills de [100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill)
-(`100x`, `100x-mockup`, `100x-judge`, `100x-grind`… y `prove-it`) y la de [anatomy](https://github.com/wheresryan22/anatomy)
-(MIT las dos, ver [THIRD_PARTY.md](THIRD_PARTY.md)). Viven en el
-cerebelo del HUD junto a las propias. Necesitan su CLI `100x` (Node 22+), que se instala aparte desde ese repositorio.
+```
+brainhud dependencias              # qué falta
+brainhud dependencias --instalar   # instala plugins, paquetes npm y módulos de Python (pregunta antes; --si no)
+```
+
+Después de instalar, `/reload-plugins`. Lo de Python se revisa una vez al día (`~/.brainhud/dependencias.json`); el
+aviso al iniciar se apaga con `"pedir_dependencias": false`.
+
+Qué aprovecha BrainHUD de ECC: sus **instintos** con confianza ≥ 0,5 entran a la memoria como notas de referencia
+(fuente `ecc` del permiso; nunca como reglas, porque no los escribió la persona), sus **skills** aparecen en el
+cerebelo y su **gasto medido** va a las métricas.
+
+Además vienen incluidas las skills de [100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill)
+(`100x`, `100x-mockup`, `100x-judge`, `100x-grind`… y `prove-it`; ver [THIRD_PARTY.md](THIRD_PARTY.md)). Necesitan
+su CLI `100x` (Node 22+), que se instala aparte desde ese repositorio.

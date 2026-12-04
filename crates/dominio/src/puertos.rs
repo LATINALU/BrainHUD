@@ -147,6 +147,39 @@ pub trait LectorRepositorio {
     fn buscar(&self, raiz: &str, rel: &str) -> Option<String>;
 }
 
+/// Lo que BrainHUD le entregó a cada agente: base de las métricas y del presupuesto de inyección.
+pub trait RepositorioAportes {
+    fn registrar_aporte(&self, a: &crate::metricas::Aporte) -> Resultado<()>;
+    /// Aportes desde `desde` (segundos), del más viejo al más nuevo.
+    fn aportes_desde(&self, desde: i64) -> Resultado<Vec<crate::metricas::Aporte>>;
+    /// Caracteres entregados a una sesión desde `desde`.
+    fn entregado_en_sesion(&self, sesion: &str, desde: i64) -> Resultado<usize>;
+}
+
+/// Estado chico por sesión que los hooks comparten entre llamadas sin abrir la base
+/// (cada hook es un proceso nuevo y abrir SQLite cuesta más que todo lo demás).
+pub trait EstadoRachas {
+    /// Las rachas guardadas (vacías si no hay o no se pudieron leer: nunca frena un hook).
+    fn cargar(&self) -> crate::lectura::Rachas;
+    fn guardar(&self, rachas: &crate::lectura::Rachas) -> Resultado<()>;
+}
+
+/// Lo que deja ECC (Everything Claude Code) en disco, si está instalado.
+pub trait FuenteEcc {
+    /// Filas de costo desde `desde` (segundos). Vacío si ECC no está o no midió nada.
+    fn filas_costo(&self, desde: i64) -> Resultado<Vec<crate::ecc::FilaCosto>>;
+}
+
+/// Mira en la máquina lo que piden las dependencias (plugins de Claude Code, Python, paquetes npm).
+pub trait InspectorDependencias {
+    fn observar(&self, deps: &[crate::dependencias::Dependencia]) -> crate::dependencias::Observacion;
+}
+
+/// Ejecuta un paso de instalación. Devuelve lo que mostró el comando (para el informe).
+pub trait EjecutorPasos {
+    fn ejecutar(&self, paso: &crate::dependencias::Paso) -> Resultado<String>;
+}
+
 pub trait Reloj {
     fn ahora(&self) -> i64;
 }

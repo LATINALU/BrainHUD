@@ -41,6 +41,10 @@ pub struct Config {
     pub abrir_hud: bool,
     /// Lo que la persona permitió leer. `None` = todavía no se le preguntó: no se lee nada suyo.
     pub permiso: Option<crate::permiso::Permiso>,
+    /// Topes de contexto automático, en caracteres: por pedido y por sesión.
+    pub presupuesto: brainhud_dominio::presupuesto::Presupuesto,
+    /// Al iniciar sesión, si faltan las dependencias (ECC, CLI-Anything), pedirle al agente que las ofrezca.
+    pub pedir_dependencias: bool,
 }
 
 impl Default for Config {
@@ -61,6 +65,8 @@ impl Default for Config {
             regla_nucleo: true,
             permiso: None,
             abrir_hud: true,
+            presupuesto: Default::default(),
+            pedir_dependencias: true,
         }
     }
 }

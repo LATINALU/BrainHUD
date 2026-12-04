@@ -2,6 +2,7 @@
 //! en qué proyecto, qué archivos tocó (leídos, modificados, creados), en qué capa cae cada uno,
 //! qué dice git y cuánto le entregó BrainHUD.
 
+use brainhud_dominio::puertos::RepositorioAportes;
 use std::collections::HashMap;
 use std::path::Path;
 

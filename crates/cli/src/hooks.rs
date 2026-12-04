@@ -1,6 +1,7 @@
 //! Hooks de Claude Code (y, traducidos por `ganchos.rs`, de los demás agentes). Leen el JSON del evento por stdin,
 //! nunca fallan (salen con 0) y, cuando tienen algo que decir, escriben `additionalContext` en la forma del agente.
 
+use brainhud_dominio::puertos::RepositorioAportes;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::io::Read;
@@ -19,6 +20,7 @@ use brainhud_dominio::parecidas::Parentesco;
 use brainhud_dominio::nota::Nota;
 use brainhud_dominio::puertos::{DocumentoCrudo, RepositorioAprendizaje, RepositorioNotas, RepositorioProyectos};
 use brainhud_dominio::metricas::{Aporte, TipoAporte};
+use brainhud_dominio::presupuesto::{self, Cupo};
 use brainhud_dominio::texto;
 
 use crate::app::App;
@@ -26,9 +28,6 @@ use crate::formato;
 
 /// Desde aquí una memoria nueva «se parece» a otra y se avisa.
 const UMBRAL_REPITE: f64 = 0.35;
-
-/// Tope de lo que el contexto automático agrega a cada pedido.
-const MAX_CONTEXTO: usize = 2500;
 
 /// La regla del núcleo: va por encima de las skills. Se le da a Claude al empezar cada sesión
 /// y se le recuerda (con lo que la memoria sabe) cada vez que va a usar una skill.
@@ -67,18 +66,6 @@ fn escribir_salida(agente: Option<&str>, cual: &str) {
     }
 }
 
-/// Corta el contexto al tope sin partir letras.
-fn recortar(t: &mut String) {
-    if t.len() > MAX_CONTEXTO {
-        let mut corte = MAX_CONTEXTO;
-        while !t.is_char_boundary(corte) {
-            corte -= 1;
-        }
-        t.truncate(corte);
-        t.push('…');
-    }
-}
-
 fn leer_entrada() -> Value {
     let mut s = String::new();
     let _ = std::io::stdin().read_to_string(&mut s);
@@ -88,6 +75,14 @@ fn leer_entrada() -> Value {
 /// `agente`: Some(id) si el hook viene de otro agente (`--agente <id>`); su evento se traduce al de Claude.
 pub fn correr(cual: &str, agente: Option<&str>) {
     let crudo = leer_entrada();
+    // Antes de cada Read/Grep/Glob de Claude: camino rápido que solo abre la base si hay algo que decir.
+    if cual == "antes" && agente.is_none() && crate::antes_de_leer::es_de_lectura(&crudo) {
+        if let Some(t) = crate::antes_de_leer::antes(&crudo) {
+            contexto("PreToolUse", &t);
+        }
+        escribir_salida(None, cual);
+        return;
+    }
     let depurar = std::env::var_os("BRAINHUD_DEPURAR").is_some();
     let app = match App::abrir() {
         Ok(a) => a,
@@ -108,6 +103,12 @@ pub fn correr(cual: &str, agente: Option<&str>) {
             crate::ganchos::traducir(id, cual, &crudo)
         }
     };
+    // Al empezar una sesión de Claude Code: si faltan sus dependencias (son plugins de Claude), que las ofrezca.
+    if cual == "inicio" && agente.is_none() && app.config.pedir_dependencias && str_de(&entradas[0], "source") != Some("compact") {
+        if let Some(t) = aviso_dependencias(&app) {
+            contexto("SessionStart", &t);
+        }
+    }
     for entrada in &entradas {
         let r = match cual {
             "inicio" => inicio(&app, entrada),
@@ -122,6 +123,14 @@ pub fn correr(cual: &str, agente: Option<&str>) {
         }
     }
     escribir_salida(agente, cual);
+}
+
+/// El aviso de dependencias que faltan (con lo de Python guardado 24 h: el inicio no lanza procesos de más).
+fn aviso_dependencias(app: &App) -> Option<String> {
+    use brainhud_aplicacion::dependencias::RevisarDependencias;
+    use brainhud_dominio::dependencias::{aviso_inicio, DEPENDENCIAS};
+    let inspector = brainhud_infraestructura::dependencias::InspectorDisco::new(&app.datos, app.ahora(), false);
+    aviso_inicio(&RevisarDependencias { inspector: &inspector, deps: DEPENDENCIAS }.ejecutar())
 }
 
 fn str_de<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -279,9 +288,6 @@ fn pedido(app: &App, e: &Value) -> anyhow::Result<()> {
     if mudo() {
         return Ok(());
     }
-    if pide_3d(prompt) {
-        contexto("UserPromptSubmit", HOLO_3D);
-    }
     // Comandos y charla («sigue», «listo, haz commit») no necesitan contexto: se busca solo el tema.
     let tema = texto::sin_charla(prompt);
     if prompt.trim_start().starts_with('/') {
@@ -333,7 +339,13 @@ fn pedido(app: &App, e: &Value) -> anyhow::Result<()> {
     }
     // Una nota que ya va como regla no se repite como nota para leer.
     inf.leer_primero.retain(|n| !reglas.iter().any(|r| r.ruta == n.ruta));
-    let relevante = inf.relevancia >= app.config.umbral_contexto;
+    // Presupuesto: lo que la sesión ya recibió (último día) decide cuánto cabe ahora.
+    let entregado = app.almacen.entregado_en_sesion(sesion, app.ahora() - 86_400).unwrap_or(0);
+    let (tope, con_notas) = match app.config.presupuesto.cupo(entregado) {
+        Cupo::Completo(n) => (n, true),
+        Cupo::SoloReglas(n) => (n, false),
+    };
+    let relevante = con_notas && inf.relevancia >= app.config.umbral_contexto;
     if !relevante && reglas.is_empty() {
         aportar(app, e, TipoAporte::Silencio, "", 0, Vec::new());
         return Ok(());
@@ -355,24 +367,17 @@ fn pedido(app: &App, e: &Value) -> anyhow::Result<()> {
         }));
         t.push_str(&formato::sobre(&inf, true));
     }
-    recortar(&mut t);
+    let t = presupuesto::ajustar(&t, tope).texto;
+    // Solo cuenta como entregado lo que sobrevivió al tope (las métricas miden si se usó).
+    let (recordadas, raices): (Vec<String>, Vec<String>) = recordadas
+        .into_iter()
+        .zip(raices)
+        .filter(|(r, _)| t.contains(r.rsplit('/').next().unwrap_or(r)))
+        .unzip();
     aportar(app, e, TipoAporte::Pedido, &raices.join("|"), t.len(), recordadas.clone());
     anotar(app, e, TipoActividad::Recordar, &format!("{} notas", recordadas.len()), recordadas);
     contexto("UserPromptSubmit", &t);
     Ok(())
-}
-
-/// Lo que se le dice al agente cuando el usuario pide una explicación en 3D.
-const HOLO_3D: &str = "BrainHUD: el usuario pide una explicación en 3D. Hazla con la skill anatomy (/brainhud:anatomy): un modelo isométrico interactivo en una página HTML. Guárdala en el proyecto en curso o, si no hay, en ~/.brainhud/figuras/; el HUD de BrainHUD la abre sola en su ventana HOLO 3D cuando la página está escrita.";
-
-/// Si el pedido es «explícame X en 3D» (o un holograma, un modelo 3D, algo visual e interactivo).
-fn pide_3d(pedido: &str) -> bool {
-    let p: String = pedido.chars().map(texto::plegar).collect();
-    let en_3d = ["3d", "3 d", "tridimensional", "holograma", "isometric", "en tres dimensiones"].iter().any(|k| p.contains(k));
-    let explicar = ["explica", "muestra", "ensena", "como funciona", "dibuja", "visualiza", "ilustra", "modelo", "show", "explain"]
-        .iter()
-        .any(|k| p.contains(k));
-    en_3d && explicar
 }
 
 /// Una línea con lo que otros editores de IA (sesiones `agente:…`) cambiaron en el proyecto: quién, cuándo,
@@ -444,6 +449,8 @@ fn reglas_de_proyecto(app: &App, proyectos: &[ResumenProyecto], actual: &Option<
 /// PostToolUse: registra qué archivo se tocó (para aprender) y mantiene al día las notas.
 fn herramienta(app: &App, e: &Value) -> anyhow::Result<()> {
     let nombre = str_de(e, "tool_name").unwrap_or("");
+    // Editar, ejecutar o consultar a BrainHUD corta la racha de lecturas/búsquedas.
+    crate::antes_de_leer::cortar_racha(app, e);
     let accion = match nombre {
         "Read" => Accion::Leer,
         "Edit" | "MultiEdit" | "NotebookEdit" => Accion::Editar,
@@ -455,10 +462,6 @@ fn herramienta(app: &App, e: &Value) -> anyhow::Result<()> {
                 let corto = nombre.rsplit("__").next().unwrap_or(nombre);
                 anotar(app, e, tipo, corto, Vec::new());
             }
-            // Un build de anatomy por terminal (`node …/build.mjs`) deja una figura: el HUD la muestra como holograma.
-            if let Some(cmd) = e.pointer("/tool_input/command").and_then(Value::as_str) {
-                crate::figuras::anotar_de_comando(&app.datos, cmd, str_de(e, "cwd"), app.ahora());
-            }
             return Ok(());
         }
     };
@@ -467,9 +470,6 @@ fn herramienta(app: &App, e: &Value) -> anyhow::Result<()> {
         return Ok(());
     };
     let mut ruta = ruta.replace('\\', "/");
-    if accion != Accion::Leer && ruta.to_lowercase().ends_with(".html") {
-        crate::figuras::anotar(&app.datos, std::path::Path::new(&ruta), app.ahora());
-    }
     // Unidad en mayúscula, como la escribe el indexador (c:/ → C:/).
     if ruta.as_bytes().get(1) == Some(&b':') {
         ruta = ruta[..1].to_uppercase() + &ruta[1..];
@@ -651,7 +651,7 @@ fn antes(app: &App, e: &Value) -> anyhow::Result<()> {
     } else {
         t.push_str(" La memoria no tiene notas sobre esto; si la tarea toca un proyecto, consulta `sobre` con su nombre.");
     }
-    recortar(&mut t);
+    let t = presupuesto::ajustar(&t, app.config.presupuesto.por_pedido).texto;
     aportar(app, e, TipoAporte::Skill, "", t.len(), inf.leer_primero.iter().map(|n| n.ruta.clone()).collect());
     contexto("PreToolUse", &t);
     Ok(())
@@ -667,14 +667,6 @@ fn fin(app: &App, e: &Value) -> anyhow::Result<()> {
 mod pruebas_relevo {
     use super::*;
     use brainhud_dominio::aprendizaje::{Accion, Toque};
-
-    #[test]
-    fn pedidos_en_3d() {
-        assert!(pide_3d("Explícame en 3D cómo funciona el limitador de tokens"));
-        assert!(pide_3d("muéstrame un holograma del motor"));
-        assert!(!pide_3d("explícame el limitador de tokens"));
-        assert!(!pide_3d("el juego usa Three.js para el 3D, arregla la cámara"));
-    }
 
     #[test]
     fn relevo_de_otros_editores() {

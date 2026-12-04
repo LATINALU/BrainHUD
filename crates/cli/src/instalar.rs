@@ -1,36 +1,17 @@
 //! `brainhud instalar`: conecta BrainHUD con los agentes de IA y editores de la persona.
 //!
 //! A cada uno le registra el servidor MCP (`brainhud mcp`) en su archivo de configuración y le
-//! deja, en sus instrucciones globales, cómo usar la memoria. Nunca reemplaza un archivo: lee lo
-//! que hay, agrega solo la entrada `brainhud`, guarda un respaldo `.brainhud-respaldo` la primera
-//! vez, y lo que escribe en las instrucciones va entre marcas para poder quitarlo.
+//! deja, en sus instrucciones globales, cómo usar la memoria. Qué cambiar lo decide el dominio
+//! ([`brainhud_dominio::instalacion`]: solo lo de BrainHUD, nunca un archivo que no entiende); aquí se
+//! lee, se respalda (`.brainhud-respaldo`, la primera vez) y se escribe de forma atómica.
 //! Formatos verificados en la documentación oficial de cada herramienta (diciembre de 2026).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
-
+use brainhud_dominio::instalacion::{entrada, equivalentes, fusionar_instrucciones, fusionar_json, fusionar_toml, Formato, Fusion, NOMBRE};
 use brainhud_infraestructura::config::{carpeta_personal, normalizar};
-
-/// Cómo se registra el servidor en el archivo de un agente.
-#[derive(Clone, Copy, PartialEq)]
-enum Formato {
-    /// `{"mcpServers": {"brainhud": {"command", "args"}}}` (Gemini, Antigravity, Cursor, Devin, Cline, Roo).
-    McpServers,
-    /// Igual, con `"type": "stdio"` y `"tools": ["*"]` (GitHub Copilot).
-    Copilot,
-    /// TOML `[mcp_servers.brainhud]` (Codex).
-    CodexToml,
-    /// `{"mcp": {"brainhud": {"type": "local", "command": [..]}}}` (OpenCode, Kilo Code).
-    McpLocal,
-    /// `{"context_servers": {"brainhud": {...}}}` (Zed).
-    Zed,
-    /// `{"mcp": {"servers": {"brainhud": {"command", "args"}}}}` (NodeCode).
-    McpServidores,
-    /// YAML: solo se muestra el bloque (Continue).
-    SoloMostrar,
-}
+use brainhud_infraestructura::disco::escribir_atomico;
 
 pub struct Agente {
     pub id: &'static str,
@@ -68,9 +49,6 @@ pub const AGENTES: &[Agente] = &[
         nota: "Agrega en ~/.continue/config.yaml:\n  mcpServers:\n    - name: brainhud\n      type: stdio\n      command: <BINARIO>\n      args: [\"mcp\"]" },
 ];
 
-const MARCA_INICIO: &str = "<!-- brainhud:inicio (lo escribe `brainhud instalar`; `brainhud instalar --quitar` lo saca) -->";
-const MARCA_FIN: &str = "<!-- brainhud:fin -->";
-
 /// Lo que se le dice a cada agente en sus instrucciones globales.
 pub const INSTRUCCIONES_AGENTE: &str = "## Memoria universal (BrainHUD)
 
@@ -86,8 +64,6 @@ proyectos. Úsalo así:
   escribe el contexto del proyecto en markdown (propósito, estado, arquitectura y decisiones, reglas del usuario,
   cómo probar, pendientes, archivos clave) y guárdalo con la herramienta `anexar_contexto`, o en la terminal con
   `brainhud anexar <archivo.md> --agente <tu-nombre>`.
-- Si el usuario pide que le expliques algo en 3D: hazlo con la skill anatomy (un modelo isométrico interactivo en HTML)
-  y guárdalo en su proyecto o en ~/.brainhud/figuras/; el HUD de BrainHUD lo abre solo.
 - Si lo anotado por el usuario choca con tu costumbre o con una skill, manda lo anotado.
 - Si `permiso` dice que no se concedió, pregúntale si quiere crear su cerebro y llama a `conceder_permiso` solo con lo
   que acepte.";
@@ -146,127 +122,75 @@ pub fn binario_estable(datos: &Path) -> anyhow::Result<PathBuf> {
     Ok(destino)
 }
 
-fn respaldar(p: &Path) {
-    let r = PathBuf::from(format!("{}.brainhud-respaldo", p.display()));
-    if p.exists() && !r.exists() {
-        let _ = fs::copy(p, r);
+fn respaldo_de(p: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.brainhud-respaldo", p.display()))
+}
+
+/// Respaldo del original: solo la primera vez y solo si es de la persona (un archivo que ya tiene a
+/// BrainHUD no es «el de antes»). Así el respaldo siempre es el archivo previo a BrainHUD.
+fn respaldar(p: &Path) -> std::io::Result<()> {
+    let r = respaldo_de(p);
+    if p.exists() && !r.exists() && !fs::read_to_string(p).is_ok_and(|t| t.contains(NOMBRE)) {
+        fs::copy(p, r)?;
+    }
+    Ok(())
+}
+
+/// El texto de un archivo; vacío si no existe. Otro error (permisos) se informa: no se pisa a ciegas.
+fn leer(p: &Path) -> anyhow::Result<String> {
+    match fs::read_to_string(p) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(anyhow::anyhow!("no pude leer {}: {e}", normalizar(p))),
     }
 }
 
-fn leer_json(p: &Path) -> anyhow::Result<Value> {
-    if !p.exists() {
-        return Ok(json!({}));
-    }
-    let t = fs::read_to_string(p)?;
-    let t = t.trim_start_matches('\u{feff}').trim();
-    if t.is_empty() {
-        return Ok(json!({}));
-    }
-    serde_json::from_str(t).map_err(|e| anyhow::anyhow!("no es JSON puro ({e}); quizá tiene comentarios"))
-}
-
-/// La entrada del servidor en el formato del agente.
-fn entrada(f: Formato, bin: &str) -> Value {
+/// Aplica en disco lo que decidió el dominio. `hecho` = cómo se dice que se escribió.
+///
+/// Al quitar, si lo que queda equivale al respaldo (el archivo de antes de BrainHUD), vuelve el
+/// respaldo tal cual, byte a byte: sin reformatear el JSON de la persona ni dejar copias sueltas.
+pub(crate) fn aplicar(archivo: &Path, f: Fusion, hecho: &str) -> anyhow::Result<String> {
+    let r = respaldo_de(archivo);
+    let original = fs::read_to_string(&r).ok().filter(|o| !o.contains(NOMBRE));
     match f {
-        Formato::McpServers | Formato::Zed | Formato::McpServidores => json!({"command": bin, "args": ["mcp"]}),
-        Formato::Copilot => json!({"type": "stdio", "command": bin, "args": ["mcp"], "tools": ["*"]}),
-        Formato::McpLocal => json!({"type": "local", "command": [bin, "mcp"], "enabled": true}),
-        Formato::CodexToml | Formato::SoloMostrar => Value::Null,
+        Fusion::SinCambios => Ok("sin cambios".into()),
+        Fusion::Escribir(t) => {
+            if original.as_deref().is_some_and(|o| equivalentes(&t, o)) {
+                fs::rename(&r, archivo)?;
+                return Ok(format!("{hecho} (vuelve el archivo original)"));
+            }
+            respaldar(archivo)?;
+            escribir_atomico(archivo, t.as_bytes())?;
+            Ok(hecho.into())
+        }
+        Fusion::Borrar => {
+            if original.is_some() {
+                // La persona tenía un archivo (aunque vacío): vuelve el suyo.
+                fs::rename(&r, archivo)?;
+                return Ok(format!("{hecho} (vuelve el archivo original)"));
+            }
+            // Solo tenía lo de BrainHUD: el archivo (y un respaldo nuestro, si quedó) eran de BrainHUD.
+            fs::remove_file(archivo)?;
+            let _ = fs::remove_file(&r);
+            Ok(format!("{hecho} (archivo borrado: solo tenía lo de BrainHUD)"))
+        }
     }
 }
 
 /// Registra (o quita) el servidor en un archivo de configuración. Devuelve qué hizo.
 fn registrar(ag: &Agente, archivo: &Path, bin: &str, quitar: bool) -> anyhow::Result<String> {
-    if ag.formato == Formato::CodexToml {
-        let t = fs::read_to_string(archivo).unwrap_or_default();
-        let (antes, despues) = partir_toml(&t);
-        let nuevo = if quitar {
-            format!("{}{}", antes, despues)
-        } else {
-            let bloque = format!("[mcp_servers.brainhud]\ncommand = {}\nargs = [\"mcp\"]\n", toml_texto(bin));
-            format!("{}{}{}{}", antes, if antes.is_empty() || antes.ends_with("\n\n") { "" } else { "\n" }, bloque, despues)
-        };
-        if nuevo == t {
-            return Ok("sin cambios".into());
-        }
-        respaldar(archivo);
-        fs::create_dir_all(archivo.parent().unwrap())?;
-        fs::write(archivo, nuevo)?;
-        return Ok(if quitar { "quitado".into() } else { "registrado".into() });
-    }
-    let mut v = leer_json(archivo)?;
-    let obj = v.as_object_mut().ok_or_else(|| anyhow::anyhow!("la raíz no es un objeto"))?;
-    let clave = match ag.formato {
-        Formato::McpLocal | Formato::McpServidores => "mcp",
-        Formato::Zed => "context_servers",
-        _ => "mcpServers",
+    let texto = leer(archivo)?;
+    let f = match ag.formato {
+        Formato::CodexToml => fusionar_toml(&texto, bin, quitar),
+        otro => fusionar_json(&texto, otro, bin, quitar).map_err(|e| anyhow::anyhow!("{e}"))?,
     };
-    // OpenCode V2 anida los servidores en mcp.servers: se respeta lo que ya tenga el archivo.
-    let anidado = (ag.formato == Formato::McpLocal && obj.get("mcp").and_then(|m| m.get("servers")).is_some()) || ag.formato == Formato::McpServidores;
-    let contenedor = obj.entry(clave).or_insert_with(|| json!({}));
-    let contenedor = if anidado {
-        contenedor.as_object_mut().ok_or_else(|| anyhow::anyhow!("`{clave}` no es un objeto"))?.entry("servers").or_insert_with(|| json!({}))
-    } else {
-        contenedor
-    };
-    let mapa = contenedor.as_object_mut().ok_or_else(|| anyhow::anyhow!("`{clave}` no es un objeto"))?;
-    let e = entrada(ag.formato, bin);
-    let cambio = if quitar { mapa.remove("brainhud").is_some() } else if mapa.get("brainhud") != Some(&e) {
-        mapa.insert("brainhud".into(), e);
-        true
-    } else {
-        false
-    };
-    if !cambio {
-        return Ok("sin cambios".into());
-    }
-    respaldar(archivo);
-    fs::create_dir_all(archivo.parent().unwrap())?;
-    fs::write(archivo, serde_json::to_string_pretty(&v)? + "\n")?;
-    Ok(if quitar { "quitado".into() } else { "registrado".into() })
-}
-
-fn toml_texto(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Separa la tabla `[mcp_servers.brainhud]` (si está) del resto del TOML: (lo de antes, lo de después).
-fn partir_toml(t: &str) -> (String, String) {
-    let Some(ini) = t.find("[mcp_servers.brainhud]") else { return (t.to_string(), String::new()) };
-    let resto = &t[ini + 1..];
-    let fin = resto.find("\n[").map(|i| ini + 1 + i + 1).unwrap_or(t.len());
-    (t[..ini].to_string(), t[fin..].to_string())
+    aplicar(archivo, f, if quitar { "quitado" } else { "registrado" })
 }
 
 /// Pone (o quita) el bloque de BrainHUD entre marcas en un archivo de instrucciones.
 fn instrucciones(archivo: &Path, quitar: bool) -> anyhow::Result<String> {
-    let t = fs::read_to_string(archivo).unwrap_or_default();
-    let limpio = match (t.find(MARCA_INICIO), t.find(MARCA_FIN)) {
-        (Some(a), Some(b)) if b > a => format!("{}{}", &t[..a], t[b + MARCA_FIN.len()..].trim_start_matches(['\r', '\n'])),
-        _ => t.clone(),
-    };
-    let nuevo = if quitar {
-        limpio.trim_end().to_string() + if limpio.trim().is_empty() { "" } else { "\n" }
-    } else {
-        let sep = if limpio.trim().is_empty() { "" } else { "\n\n" };
-        format!("{}{sep}{MARCA_INICIO}\n{INSTRUCCIONES_AGENTE}\n{MARCA_FIN}\n", limpio.trim_end())
-    };
-    if nuevo == t {
-        return Ok("sin cambios".into());
-    }
-    if quitar && nuevo.trim().is_empty() && !t.replace(MARCA_INICIO, "").replace(MARCA_FIN, "").replace(INSTRUCCIONES_AGENTE, "").trim().is_empty() {
-        return Ok("sin cambios".into());
-    }
-    respaldar(archivo);
-    if quitar && nuevo.trim().is_empty() {
-        // Solo tenía lo de BrainHUD: el archivo era nuestro.
-        fs::remove_file(archivo)?;
-        let _ = fs::remove_file(format!("{}.brainhud-respaldo", archivo.display()));
-        return Ok("quitadas (archivo borrado: solo tenía lo de BrainHUD)".into());
-    }
-    fs::create_dir_all(archivo.parent().unwrap())?;
-    fs::write(archivo, nuevo)?;
-    Ok(if quitar { "quitadas".into() } else { "escritas".into() })
+    let f = fusionar_instrucciones(&leer(archivo)?, INSTRUCCIONES_AGENTE, quitar);
+    aplicar(archivo, f, if quitar { "quitadas" } else { "escritas" })
 }
 
 /// Cómo se escribe el comando `/brainhud-memoria` en cada editor.
@@ -338,8 +262,16 @@ fn comandos(id: &str, casa: &Path, bin: &str, quitar: bool) -> Vec<String> {
         if quitar {
             if fs::read_to_string(&f).is_ok_and(|t| t.contains("anexar")) {
                 let _ = fs::remove_file(&f);
-                if matches!(c, Comando::Skill) {
-                    let _ = f.parent().map(fs::remove_dir);
+                // Las carpetas que quedan vacías (`skills/brainhud-memoria`, `skills/`, `commands/`) se van;
+                // `remove_dir` no borra una carpeta con algo adentro.
+                let mut carpeta = f.parent();
+                for _ in 0..if matches!(c, Comando::Skill) { 2 } else { 1 } {
+                    if let Some(d) = carpeta {
+                        if fs::remove_dir(d).is_err() {
+                            break;
+                        }
+                        carpeta = d.parent();
+                    }
                 }
                 out.push(format!("  Comando /brainhud-memoria quitado: {}", normalizar(&f)));
             }
@@ -348,7 +280,7 @@ fn comandos(id: &str, casa: &Path, bin: &str, quitar: bool) -> Vec<String> {
         // Windsurf y Devin Desktop leen la misma carpeta de workflows: que la IA use su propio nombre.
         let quien = if matches!(id, "windsurf" | "devin") { "<windsurf o devin: el editor que seas, en minúsculas>" } else { id };
         let texto = contenido_comando(*c, &crate::anexar::prompt_con(bin, quien));
-        let r = f.parent().map(fs::create_dir_all).transpose().and_then(|_| fs::write(&f, texto));
+        let r = escribir_atomico(&f, texto.as_bytes());
         out.push(match r {
             Ok(_) => format!("  Comando /brainhud-memoria: {}", normalizar(&f)),
             Err(e) => format!("  ✗ Comando /brainhud-memoria: {e}"),
@@ -411,6 +343,42 @@ pub fn instalar(datos: &Path, casa: &Path, id: &str, quitar: bool) -> anyhow::Re
     Ok(out)
 }
 
+/// Quita BrainHUD de todos los agentes donde esté (MCP, instrucciones, comandos y hooks), con los
+/// mismos cuidados que al instalar. No borra los datos: la memoria propia y el índice son de la persona.
+pub fn desinstalar(datos: &Path, casa: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "Desinstalar BrainHUD de los agentes de esta máquina:");
+    let mut algo = false;
+    for ag in AGENTES.iter().filter(|a| a.formato != Formato::SoloMostrar) {
+        match instalar(datos, casa, ag.id, true) {
+            // Solo se informa el agente si se le quitó algo o si algo falló.
+            Ok(r) if r.lines().any(|l| l.contains("quitad") || l.contains('✗')) => {
+                algo = true;
+                for l in r.lines().filter(|l| !l.contains("sin cambios") && !l.trim_start().starts_with("Nota:")) {
+                    let _ = writeln!(out, "{l}");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                algo = true;
+                let _ = writeln!(out, "{}: ✗ {e}", ag.nombre);
+            }
+        }
+    }
+    if !algo {
+        let _ = writeln!(out, "  Ningún agente tenía a BrainHUD registrado.");
+    }
+    let _ = writeln!(out);
+    let _ = writeln!(out, "Claude Code: el plugin se quita con `claude plugin uninstall brainhud@brainhud`.");
+    let _ = writeln!(
+        out,
+        "Tus datos (memoria propia, índice, configuración y el binario de los agentes) siguen en {}: bórralos a mano solo si ya no los quieres.",
+        normalizar(datos)
+    );
+    out
+}
+
 pub fn casa() -> PathBuf {
     carpeta_personal()
 }
@@ -418,88 +386,55 @@ pub fn casa() -> PathBuf {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use serde_json::Value;
+
+    fn carpeta(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("brainhud-inst-{n}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
 
     #[test]
-    fn json_sin_romper_lo_que_hay() {
-        let tmp = std::env::temp_dir().join(format!("brainhud-inst-{}", std::process::id()));
-        let f = tmp.join("mcp.json");
-        fs::create_dir_all(&tmp).unwrap();
-        fs::write(&f, r#"{"zeta": 1, "mcpServers": {"otro": {"command": "x"}}, "alfa": true}"#).unwrap();
+    fn registra_respalda_una_vez_y_quita() {
+        let d = carpeta("json");
+        let f = d.join("mcp.json");
+        fs::write(&f, r#"{"mcpServers": {"otro": {"command": "x"}}}"#).unwrap();
         let ag = AGENTES.iter().find(|a| a.id == "cursor").unwrap();
         assert_eq!(registrar(ag, &f, "/b/brainhud", false).unwrap(), "registrado");
-        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
-        assert_eq!(v["mcpServers"]["otro"]["command"], "x");
-        assert_eq!(v["mcpServers"]["brainhud"]["args"][0], "mcp");
-        // El orden de las claves se respeta.
-        let t = fs::read_to_string(&f).unwrap();
-        assert!(t.find("zeta").unwrap() < t.find("alfa").unwrap());
-        assert!(PathBuf::from(format!("{}.brainhud-respaldo", f.display())).exists());
+        let original = fs::read_to_string(respaldo_de(&f)).unwrap();
+        assert!(!original.contains("brainhud"), "el respaldo es el archivo de antes");
         assert_eq!(registrar(ag, &f, "/b/brainhud", false).unwrap(), "sin cambios");
+        assert_eq!(registrar(ag, &f, "/b/otro", false).unwrap(), "registrado");
+        assert_eq!(fs::read_to_string(respaldo_de(&f)).unwrap(), original, "el respaldo no se pisa");
+        // Al quitar vuelve el original byte a byte (sin el reformateo) y el respaldo se consume.
+        assert_eq!(registrar(ag, &f, "", true).unwrap(), "quitado (vuelve el archivo original)");
+        assert_eq!(fs::read_to_string(&f).unwrap(), original);
+        assert!(!respaldo_de(&f).exists());
+        // Si la persona cambió algo suyo mientras tanto, no se pisa: se quita solo lo de BrainHUD.
+        registrar(ag, &f, "/b/brainhud", false).unwrap();
+        let mut v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        v["mcpServers"]["nuevo"] = serde_json::json!({"command": "n"});
+        fs::write(&f, v.to_string()).unwrap();
         assert_eq!(registrar(ag, &f, "", true).unwrap(), "quitado");
         let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
-        assert!(v["mcpServers"].get("brainhud").is_none() && v["mcpServers"].get("otro").is_some());
-        // JSON con comentarios: no se toca.
+        assert!(v["mcpServers"].get("brainhud").is_none());
+        assert!(v["mcpServers"].get("otro").is_some() && v["mcpServers"].get("nuevo").is_some());
+        // Lo que no se entiende no se toca.
         fs::write(&f, "{ // comentario\n}").unwrap();
         assert!(registrar(ag, &f, "/b", false).is_err());
-        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(fs::read_to_string(&f).unwrap(), "{ // comentario\n}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn codex_toml_y_opencode() {
-        let tmp = std::env::temp_dir().join(format!("brainhud-inst2-{}", std::process::id()));
-        fs::create_dir_all(&tmp).unwrap();
-        let toml = tmp.join("config.toml");
-        fs::write(&toml, "model = \"x\"\n\n[mcp_servers.otro]\ncommand = \"y\"\n").unwrap();
-        let codex = AGENTES.iter().find(|a| a.id == "codex").unwrap();
-        registrar(codex, &toml, "C:\\b\\brainhud.exe", false).unwrap();
-        let t = fs::read_to_string(&toml).unwrap();
-        assert!(t.contains("[mcp_servers.otro]") && t.contains("command = \"C:\\\\b\\\\brainhud.exe\""), "{t}");
-        registrar(codex, &toml, "", true).unwrap();
-        let t = fs::read_to_string(&toml).unwrap();
-        assert!(!t.contains("brainhud") && t.contains("[mcp_servers.otro]"), "{t}");
-        // OpenCode V2 (mcp.servers) se respeta.
-        let oc = tmp.join("opencode.json");
-        fs::write(&oc, r#"{"mcp":{"servers":{}}}"#).unwrap();
-        let ag = AGENTES.iter().find(|a| a.id == "opencode").unwrap();
-        registrar(ag, &oc, "/b", false).unwrap();
-        let v: Value = serde_json::from_str(&fs::read_to_string(&oc).unwrap()).unwrap();
-        assert_eq!(v["mcp"]["servers"]["brainhud"]["command"][1], "mcp");
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn nodecode_mcp_servers() {
-        let tmp = std::env::temp_dir().join(format!("brainhud-inst4-{}", std::process::id()));
-        fs::create_dir_all(&tmp).unwrap();
-        let f = tmp.join("config.jsonc");
-        fs::write(&f, r#"{"general":{"default_model":"x"},"mcp":{"servers":{"godot":{"command":"node","args":["a.js"],"enabled":false}}}}"#).unwrap();
-        let ag = AGENTES.iter().find(|a| a.id == "nodecode").unwrap();
-        assert_eq!(registrar(ag, &f, "/b/brainhud", false).unwrap(), "registrado");
-        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
-        assert_eq!(v["mcp"]["servers"]["brainhud"]["args"][0], "mcp");
-        assert_eq!(v["mcp"]["servers"]["godot"]["command"], "node");
-        assert_eq!(v["general"]["default_model"], "x");
-        // Sin sección mcp todavía: se crea.
-        fs::write(&f, "{}").unwrap();
-        registrar(ag, &f, "/b", false).unwrap();
-        let v: Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
-        assert_eq!(v["mcp"]["servers"]["brainhud"]["command"], "/b");
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn instrucciones_entre_marcas() {
-        let tmp = std::env::temp_dir().join(format!("brainhud-inst3-{}", std::process::id()));
-        fs::create_dir_all(&tmp).unwrap();
-        let f = tmp.join("AGENTS.md");
-        fs::write(&f, "# Mis reglas\nNo borrar nada.\n").unwrap();
-        instrucciones(&f, false).unwrap();
-        instrucciones(&f, false).unwrap(); // dos veces: un solo bloque
-        let t = fs::read_to_string(&f).unwrap();
-        assert_eq!(t.matches(MARCA_INICIO).count(), 1);
-        assert!(t.starts_with("# Mis reglas"));
-        instrucciones(&f, true).unwrap();
-        assert_eq!(fs::read_to_string(&f).unwrap(), "# Mis reglas\nNo borrar nada.\n");
-        let _ = fs::remove_dir_all(&tmp);
+    fn instrucciones_propias_se_borran_al_quitar() {
+        let d = carpeta("md");
+        let f = d.join("AGENTS.md");
+        assert_eq!(instrucciones(&f, false).unwrap(), "escritas");
+        assert!(fs::read_to_string(&f).unwrap().contains("brainhud:inicio"));
+        assert!(instrucciones(&f, true).unwrap().starts_with("quitadas (archivo borrado"));
+        assert!(!f.exists() && !respaldo_de(&f).exists());
+        let _ = fs::remove_dir_all(&d);
     }
 }

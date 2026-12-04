@@ -2,10 +2,10 @@
 //! y como hooks de Claude Code.
 
 mod analisis;
+mod antes_de_leer;
 mod anexar;
 mod app;
 mod consultas_grafo;
-mod figuras;
 mod formato;
 mod ganchos;
 mod hooks;
@@ -156,6 +156,21 @@ enum Orden {
         /// Deshacer: quita el servidor y las instrucciones.
         #[arg(long)]
         quitar: bool,
+        /// No preguntar antes de escribir.
+        #[arg(long)]
+        si: bool,
+    },
+    /// Dependencias de BrainHUD (ECC y CLI-Anything): qué falta y, con --instalar, instalarlo.
+    Dependencias {
+        /// Instalar lo que falta (plugins de Claude Code, sus paquetes npm y módulos de Python).
+        #[arg(long)]
+        instalar: bool,
+        /// No preguntar antes de instalar.
+        #[arg(long)]
+        si: bool,
+    },
+    /// Quita BrainHUD de todos los agentes donde esté (MCP, instrucciones, comandos y hooks). No borra tus datos.
+    Desinstalar {
         /// No preguntar antes de escribir.
         #[arg(long)]
         si: bool,
@@ -574,6 +589,48 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
                 }
             }
         }
+        Orden::Dependencias { instalar, si } => {
+            use brainhud_aplicacion::dependencias::{InstalarDependencias, RevisarDependencias};
+            use brainhud_dominio::dependencias::{pasos, DEPENDENCIAS};
+            use brainhud_infraestructura::dependencias::{EjecutorSistema, InspectorDisco};
+            let inspector = InspectorDisco::new(&app.datos, app.ahora(), true);
+            let estados = RevisarDependencias { inspector: &inspector, deps: DEPENDENCIAS }.ejecutar();
+            if !instalar || estados.iter().all(|e| e.lista()) {
+                print!("{}", formato::dependencias(&estados));
+                return Ok(());
+            }
+            if !si {
+                use std::io::Write;
+                println!("Voy a correr:");
+                for p in pasos(DEPENDENCIAS, &estados) {
+                    println!("  {}", p.como_texto());
+                }
+                print!("(y lo que pidan los plugins recién instalados). ¿Seguir? [s/N] ");
+                std::io::stdout().flush()?;
+                let mut l = String::new();
+                std::io::stdin().read_line(&mut l)?;
+                if !l.trim().to_lowercase().starts_with('s') {
+                    println!("Nada cambió.");
+                    return Ok(());
+                }
+            }
+            let inf = InstalarDependencias { inspector: &inspector, ejecutor: &EjecutorSistema, deps: DEPENDENCIAS }.ejecutar();
+            print!("{}", formato::instalacion(&inf));
+        }
+        Orden::Desinstalar { si } => {
+            if !si {
+                use std::io::Write;
+                print!("Voy a quitar BrainHUD de todos los agentes donde esté (con respaldo .brainhud-respaldo). Tus datos no se tocan. ¿Seguir? [s/N] ");
+                std::io::stdout().flush()?;
+                let mut l = String::new();
+                std::io::stdin().read_line(&mut l)?;
+                if !l.trim().to_lowercase().starts_with('s') {
+                    println!("Nada cambió.");
+                    return Ok(());
+                }
+            }
+            print!("{}", instalar::desinstalar(&app.datos, &instalar::casa()));
+        }
         Orden::Permiso { conceder, carpetas, memorias, revocar } => {
             if revocar {
                 println!("{}", permisos::revocar(&app)?);
@@ -584,11 +641,13 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
         }
         Orden::Metricas { dias, json } => {
-            let m = app.metricas(dias)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&m)?);
+                println!("{}", serde_json::to_string_pretty(&app.metricas_json(dias)?)?);
             } else {
-                print!("{}", formato::metricas(&m, dias));
+                print!("{}", formato::metricas(&app.metricas(dias)?, dias));
+                if let Some(c) = app.costos(dias) {
+                    print!("{}", formato::costos(&c));
+                }
             }
         }
         Orden::Arquitectura { proyecto, proponer } => print!("{}", consultas_grafo::arquitectura(&app, &proyecto, proponer)?),

@@ -14,6 +14,7 @@
 //! - Copilot CLI: `~/.copilot/hooks/brainhud.json`, `{"version":1,"hooks":{evento:[{type,bash,powershell,timeoutSec}]}}`,
 //!   campos camelCase; `additionalContext` en sessionStart/postToolUse, el pedido no admite contexto.
 
+use brainhud_dominio::instalacion::{sin_contenido, Fusion};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -203,7 +204,7 @@ pub fn pedido_nuevo(datos: &Path, id: &str, e: &Value) -> bool {
         m.retain(|k, _| !k.starts_with(&format!("{id}:")));
         m.insert(clave, json!(p));
     }
-    let _ = fs::write(&f, v.to_string());
+    let _ = brainhud_infraestructura::disco::escribir_atomico(&f, v.to_string().as_bytes());
     true
 }
 
@@ -314,27 +315,22 @@ pub fn aplicar(id: &str, doc: &mut Value, bin: &str, quitar: bool) -> anyhow::Re
 /// Instala (o quita) los hooks de un agente. `None` si el agente no tiene hooks.
 pub fn instalar(id: &str, casa: &Path, bin: &str, quitar: bool) -> Option<String> {
     let f = archivo(id, casa)?;
-    let r = (|| -> anyhow::Result<&'static str> {
+    let r = (|| -> anyhow::Result<String> {
         if quitar && !f.exists() {
-            return Ok("sin cambios");
+            return Ok("sin cambios".into());
         }
         let mut doc = leer(&f)?;
         if !aplicar(id, &mut doc, bin, quitar)? {
-            return Ok("sin cambios");
+            return Ok("sin cambios".into());
         }
-        let r = PathBuf::from(format!("{}.brainhud-respaldo", f.display()));
-        // El archivo de Copilot es solo de BrainHUD: no necesita respaldo.
-        if id != "copilot" && f.exists() && !r.exists() {
-            let _ = fs::copy(&f, r);
-        }
-        // El archivo propio de Copilot se borra entero al quitar.
-        if quitar && id == "copilot" && doc.get("hooks").is_none() {
-            fs::remove_file(&f)?;
-            return Ok("quitados");
-        }
-        fs::create_dir_all(f.parent().unwrap())?;
-        fs::write(&f, serde_json::to_string_pretty(&doc)? + "\n")?;
-        Ok(if quitar { "quitados" } else { "registrados" })
+        // El mismo cuidado que con el MCP: respaldo del original, escritura atómica y, al quitar, vuelve
+        // el original tal cual (o se borra el archivo si solo tenía lo de BrainHUD).
+        let fusion = if quitar && sin_contenido(&doc) {
+            Fusion::Borrar
+        } else {
+            Fusion::Escribir(serde_json::to_string_pretty(&doc)? + "\n")
+        };
+        crate::instalar::aplicar(&f, fusion, if quitar { "quitados" } else { "registrados" })
     })();
     let nota = if id == "codex" && !quitar { " (en Codex, confía los hooks nuevos con /hooks)" } else { "" };
     Some(match r {

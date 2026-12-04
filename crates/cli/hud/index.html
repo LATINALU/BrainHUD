@@ -26,7 +26,6 @@
   <div class="acciones">
     <button type="button" id="btn-indexar" title="Reindexar en segundo plano">Reindexar</button>
     <button type="button" id="btn-encuadrar" title="Encuadrar (tecla F)">Encuadrar</button>
-    <button type="button" id="btn-holo" title="Modelos 3D de anatomy (tecla H)">Holo 3D <span id="holo-cuenta"></span></button>
     <button type="button" id="btn-tema" title="Tema claro/oscuro" aria-label="Cambiar tema">◐</button>
   </div>
 </header>
@@ -89,22 +88,6 @@
         <div class="hud-rotulo chico" id="lp-notas-rotulo" hidden><span>MEMORIA CONSULTADA</span><span id="lp-notas-cuenta"></span></div>
         <div class="lp-notas" id="lp-notas"></div>
       </section>
-      <div class="holo-grande" id="holo-grande" hidden>
-        <div class="holo-grande-marco" role="dialog" aria-label="Holograma 3D de anatomy">
-          <div class="hud-rotulo"><span id="holo-grande-titulo">HOLO 3D</span><button type="button" id="holo-cerrar" aria-label="Cerrar">✕</button></div>
-          <div class="holo-barra">
-            <select id="holo-lista" class="holo-lista" aria-label="Figura"></select>
-            <input type="text" id="holo-tema" placeholder="¿qué quieres que te explique en 3D?" aria-label="Tema a explicar en 3D">
-            <button type="button" id="holo-explicar" title="Copia el comando para tu editor de IA">EXPLICAR</button>
-          </div>
-          <div class="holo-vista-caja">
-            <iframe id="holo-grande-vista" sandbox="allow-scripts" title="Figura de anatomy"></iframe>
-            <div class="holo-rejilla" aria-hidden="true"></div>
-            <div class="holo-vacio" id="holo-vacio" hidden>Todavía no hay modelos. Pide a tu editor de IA que te explique algo en 3D.</div>
-          </div>
-          <small class="holo-nota" id="holo-nota"></small>
-        </div>
-      </div>
       <section class="hud-lado der" id="lado-ia" aria-label="Actividad de la IA" hidden>
         <div class="hud-rotulo"><span>IA · CONTROL NEURAL</span><span id="ia-reloj"></span></div>
         <div class="ia-estado" id="ia-estado"><i class="ia-pulso"></i><b id="ia-titulo">EN REPOSO</b><small id="ia-detalle">esperando un pedido</small></div>
