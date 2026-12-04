@@ -51,11 +51,12 @@ pub struct Impacto {
 }
 
 pub fn impacto<A: Almacen + ?Sized>(almacen: &A, nombre: &str, proyecto: Option<&str>) -> Resultado<Vec<Impacto>> {
-    let mut defs = almacen.simbolos_por_nombre(nombre, 50)?;
-    if let Some(p) = proyecto {
-        let id = Proyectos { almacen }.resolver(p)?.proyecto.id;
-        defs.retain(|s| s.proyecto == id);
-    }
+    // El proyecto filtra en la consulta: un nombre común en otros proyectos no tapa al de este.
+    let id = match proyecto {
+        Some(p) => Some(Proyectos { almacen }.resolver(p)?.proyecto.id),
+        None => None,
+    };
+    let defs = almacen.simbolos_por_nombre(nombre, id.as_deref(), 50)?;
     if defs.is_empty() {
         return Err(ErrorDominio::NoEncontrado(format!("símbolo «{nombre}»")));
     }

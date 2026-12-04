@@ -22,7 +22,8 @@ use brainhud_dominio::simbolo::{ArchivoCodigo, Lenguaje, Simbolo, SimboloUbicado
 use brainhud_dominio::texto::{indexable, ConsultaExpandida};
 use brainhud_dominio::{ErrorDominio, Resultado};
 
-const VERSION_ESQUEMA: i64 = 4;
+/// 5: los usos se extraen del árbol, sin comentarios ni textos (hay que volver a leer los archivos).
+const VERSION_ESQUEMA: i64 = 5;
 
 /// Huella (FNV-1a) del texto del esquema: si cambia, la próxima apertura lo vuelve a aplicar.
 fn huella_esquema() -> String {
@@ -190,6 +191,8 @@ impl AlmacenSqlite {
                  DROP TABLE IF EXISTS habilidades; DROP TABLE IF EXISTS habilidades_fts;",
             )
             .map_err(err)?;
+            // Sin la marca del último indexado, la próxima sesión reindexa ya (no espera a que «envejezca»).
+            con.execute("DELETE FROM meta WHERE clave = 'indexado'", []).map_err(err)?;
         }
         con.execute_batch(ESQUEMA).map_err(err)?;
         con.execute(
@@ -664,15 +667,16 @@ impl RepositorioCodigo for AlmacenSqlite {
         filas.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
-    fn simbolos_por_nombre(&self, nombre: &str, limite: usize) -> Resultado<Vec<SimboloUbicado>> {
+    fn simbolos_por_nombre(&self, nombre: &str, proyecto: Option<&str>, limite: usize) -> Resultado<Vec<SimboloUbicado>> {
         let mut st = self
             .con
             .prepare(
                 "SELECT s.*, a.ruta, a.proyecto, a.lenguaje FROM simbolos s JOIN archivos a ON a.id = s.archivo
-                 WHERE s.nombre = ?1 COLLATE NOCASE LIMIT ?2",
+                 WHERE s.nombre = ?1 COLLATE NOCASE AND (?2 IS NULL OR a.proyecto = ?2)
+                 ORDER BY (s.nombre = ?1) DESC LIMIT ?3",
             )
             .map_err(err)?;
-        let filas = st.query_map(params![nombre, limite as i64], simbolo_de_fila).map_err(err)?;
+        let filas = st.query_map(params![nombre, proyecto, limite as i64], simbolo_de_fila).map_err(err)?;
         filas.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
@@ -988,6 +992,65 @@ impl RepositorioAprendizaje for AlmacenSqlite {
 #[cfg(test)]
 mod pruebas_esquema {
     use super::*;
+
+    #[test]
+    fn al_subir_de_esquema_se_olvida_el_ultimo_indexado() {
+        let tmp = std::env::temp_dir().join(format!("brainhud-subir-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let a = AlmacenSqlite::abrir(&tmp).unwrap();
+            a.poner_meta("indexado", "123").unwrap();
+            // Una base de la versión anterior.
+            a.con.execute("UPDATE meta SET valor = ?1 WHERE clave = 'esquema'", params![(VERSION_ESQUEMA - 1).to_string()]).unwrap();
+        }
+        let a = AlmacenSqlite::abrir(&tmp).unwrap();
+        assert_eq!(a.meta("indexado"), None, "el índice se rearma: hay que volver a indexar ya");
+        assert_eq!(a.meta("esquema").as_deref(), Some(VERSION_ESQUEMA.to_string().as_str()));
+        drop(a);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn el_proyecto_filtra_antes_del_limite_y_primero_el_nombre_exacto() {
+        let a = AlmacenSqlite::en_memoria().unwrap();
+        let sim = |n: &str, l: u32| Simbolo {
+            nombre: n.into(),
+            tipo: TipoSimbolo::Funcion,
+            linea: l,
+            linea_fin: None,
+            firma: String::new(),
+            doc: String::new(),
+            contenedor: None,
+        };
+        // 60 funciones `config` en otro proyecto llenan cualquier límite antes que el struct buscado.
+        for i in 0..60 {
+            a.guardar_archivo(&ArchivoCodigo {
+                ruta: format!("/otro/f{i}.rs"),
+                proyecto: "otro".into(),
+                lenguaje: Lenguaje::Rust,
+                modificado: 0,
+                tamano: 1,
+                simbolos: vec![sim("config", 1)],
+                usos: Vec::new(),
+            })
+            .unwrap();
+        }
+        a.guardar_archivo(&ArchivoCodigo {
+            ruta: "/juego/motor.rs".into(),
+            proyecto: "juego".into(),
+            lenguaje: Lenguaje::Rust,
+            modificado: 0,
+            tamano: 1,
+            simbolos: vec![sim("Config", 38)],
+            usos: Vec::new(),
+        })
+        .unwrap();
+        let v = a.simbolos_por_nombre("Config", Some("juego"), 50).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].ruta, "/juego/motor.rs");
+        // Sin proyecto, el que coincide también en mayúsculas va primero.
+        assert_eq!(a.simbolos_por_nombre("Config", None, 5).unwrap()[0].simbolo.nombre, "Config");
+    }
 
     #[test]
     fn una_base_mas_nueva_no_se_rearma() {

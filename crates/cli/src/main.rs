@@ -452,7 +452,7 @@ fn correr(orden: Orden) -> Result<()> {
             }
         }
         Orden::Simbolo { nombre } => {
-            let r = app.almacen.simbolos_por_nombre(&nombre, 30).map_err(d)?;
+            let r = app.almacen.simbolos_por_nombre(&nombre, None, 30).map_err(d)?;
             if r.is_empty() {
                 println!("No hay ningún símbolo llamado «{nombre}».");
             }

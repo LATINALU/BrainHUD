@@ -68,8 +68,9 @@ pub trait RepositorioCodigo {
         limite: usize,
     ) -> Resultado<Vec<Candidato<SimboloUbicado>>>;
     fn simbolos_de_archivo(&self, ruta: &str) -> Resultado<Vec<SimboloUbicado>>;
-    /// Busca por nombre exacto (sin importar mayúsculas).
-    fn simbolos_por_nombre(&self, nombre: &str, limite: usize) -> Resultado<Vec<SimboloUbicado>>;
+    /// Busca por nombre exacto (sin importar mayúsculas; primero los que coinciden también en
+    /// mayúsculas). Con `proyecto`, solo los de ese proyecto: el filtro va antes del límite.
+    fn simbolos_por_nombre(&self, nombre: &str, proyecto: Option<&str>, limite: usize) -> Resultado<Vec<SimboloUbicado>>;
     /// Símbolos que cumplen el filtro, sin consulta de texto (los de doc primero).
     fn simbolos_de_tipo(&self, filtro: &FiltroCodigo, limite: usize) -> Resultado<Vec<SimboloUbicado>>;
     /// Todos los símbolos de un proyecto.
@@ -133,6 +134,18 @@ pub trait FuenteConocimiento {
 /// Saca los símbolos de un archivo de código.
 pub trait ExtractorSimbolos {
     fn extraer(&self, lenguaje: Lenguaje, texto: &str) -> Vec<Simbolo>;
+
+    /// Rangos de bytes que no son código (comentarios y textos). Vacío si el extractor no entiende la
+    /// sintaxis: entonces todo cuenta, como siempre.
+    fn sin_codigo(&self, _lenguaje: Lenguaje, _texto: &str) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+
+    /// Símbolos y usos (identificadores que el archivo usa) en una sola pasada. Por defecto los usos
+    /// son léxicos sobre el texto entero; un extractor que entiende la sintaxis salta comentarios y textos.
+    fn analizar(&self, lenguaje: Lenguaje, texto: &str) -> (Vec<Simbolo>, Vec<String>) {
+        (self.extraer(lenguaje, texto), crate::referencias::identificadores_sin(texto, &self.sin_codigo(lenguaje, texto)))
+    }
 }
 
 /// Lo que el médico necesita saber de los repositorios y archivos reales.

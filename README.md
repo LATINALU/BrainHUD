@@ -299,6 +299,11 @@ Lo que hace que no sea una carga:
 - **Git en vivo**: lo que git ya sabe (último commit, sin push) no se anota en la memoria; se lee al iniciar.
 - **Grafo de referencias**: al editar un archivo por primera vez en la sesión, una línea dice quién depende de él y
   qué pruebas correr (solo esas). Se calla si no hay nada que decir.
+- **Usos reales, no menciones**: los usos de cada archivo salen del árbol sintáctico (tree-sitter, 13 lenguajes)
+  y se saltan comentarios y textos: `// revisar GuardarPartida` o `"GuardarPartida falló"` no cuentan como uso,
+  pero el código incrustado en un texto sí (`${calcularTotal()}`, `f"{total()}"`). Medido sobre 200 tipos de 8
+  proyectos: `impacto` pasó de 439 a 345 archivos usuarios (−21 %; −49 % en un juego en GDScript, −62 % en una
+  librería en TypeScript), sin perder ninguno real. Las líneas que muestra `impacto` también son solo las de código.
 
 ## Métricas: ¿se paga solo?
 

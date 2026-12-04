@@ -140,15 +140,19 @@ impl<'a, A: Almacen + Lotes> Indexar<'a, A> {
                         let mut mal = Vec::new();
                         for a in parte {
                             match fuente.leer(&a.ruta) {
-                                Ok(texto) => ok.push(ArchivoCodigo {
-                                    ruta: a.ruta.clone(),
-                                    proyecto: proyecto.to_string(),
-                                    lenguaje: a.lenguaje,
-                                    modificado: a.modificado,
-                                    tamano: a.tamano,
-                                    simbolos: extractor.extraer(a.lenguaje, &texto),
-                                    usos: brainhud_dominio::referencias::identificadores(&texto),
-                                }),
+                                Ok(texto) => {
+                                    // Una sola pasada: símbolos y usos (sin comentarios ni textos si hay árbol).
+                                    let (simbolos, usos) = extractor.analizar(a.lenguaje, &texto);
+                                    ok.push(ArchivoCodigo {
+                                        ruta: a.ruta.clone(),
+                                        proyecto: proyecto.to_string(),
+                                        lenguaje: a.lenguaje,
+                                        modificado: a.modificado,
+                                        tamano: a.tamano,
+                                        simbolos,
+                                        usos,
+                                    })
+                                }
                                 Err(e) => mal.push(format!("{}: {e}", a.ruta)),
                             }
                         }

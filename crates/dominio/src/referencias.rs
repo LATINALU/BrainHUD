@@ -75,6 +75,62 @@ pub fn identificadores(texto: &str) -> Vec<String> {
     out
 }
 
+/// Los usos de un archivo sin contar lo que cae en `tapar`: rangos de bytes `[desde, hasta)` de
+/// comentarios y textos, que da quien entiende la sintaxis (el árbol de tree-sitter). Un nombre
+/// mencionado en `// revisar GuardarPartida` o en `"GuardarPartida falló"` no es un uso.
+///
+/// Lo tapado se vuelve espacios (los saltos de línea se conservan) y después valen las mismas reglas
+/// léxicas de [`identificadores`]: el resultado solo puede tener menos falsos usos, nunca otros.
+pub fn identificadores_sin(texto: &str, tapar: &[(usize, usize)]) -> Vec<String> {
+    if tapar.is_empty() {
+        return identificadores(texto);
+    }
+    identificadores(&tapado(texto, tapar))
+}
+
+/// Líneas (desde 1) donde `nombre` aparece como palabra entera fuera de lo tapado, hasta `max`.
+/// Es lo que muestra `impacto` en cada archivo: una mención en un comentario no es una línea de uso.
+pub fn lineas_de_uso(texto: &str, nombre: &str, tapar: &[(usize, usize)], max: usize) -> Vec<usize> {
+    let t = if tapar.is_empty() { std::borrow::Cow::Borrowed(texto) } else { std::borrow::Cow::Owned(tapado(texto, tapar)) };
+    let es_id = |c: char| c.is_alphanumeric() || c == '_';
+    t.lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            l.match_indices(nombre).any(|(i, _)| {
+                let antes = l[..i].chars().next_back().is_none_or(|c| !es_id(c));
+                let despues = l[i + nombre.len()..].chars().next().is_none_or(|c| !es_id(c));
+                antes && despues
+            })
+        })
+        .map(|(i, _)| i + 1)
+        .take(max)
+        .collect()
+}
+
+/// El texto con los rangos tapados por espacios (los saltos de línea se conservan, así que las
+/// líneas no se mueven). Los rangos se llevan a bordes de letra: el resultado siempre es UTF-8.
+fn tapado(texto: &str, tapar: &[(usize, usize)]) -> String {
+    let mut b = texto.as_bytes().to_vec();
+    for &(desde, hasta) in tapar {
+        // Hasta bordes de letra: tapar media letra de varios bytes dejaría UTF-8 roto.
+        let mut a = desde.min(texto.len());
+        while !texto.is_char_boundary(a) {
+            a -= 1;
+        }
+        let mut z = hasta.min(texto.len());
+        while !texto.is_char_boundary(z) {
+            z += 1;
+        }
+        for c in &mut b[a..z] {
+            if *c != b'\n' {
+                *c = b' ';
+            }
+        }
+    }
+    // Solo se cambiaron letras enteras por espacios: sigue siendo UTF-8 válido.
+    String::from_utf8_lossy(&b).into_owned()
+}
+
 /// Familia de lenguaje por la extensión: solo se unen archivos de la misma familia
 /// (una variable `base` en Rust no usa la función `base` de un .js).
 pub fn familia(ruta: &str) -> &'static str {
@@ -287,6 +343,27 @@ mod pruebas {
             lenguaje: Lenguaje::Rust,
             simbolo: Simbolo { nombre: nombre.into(), tipo, linea: 1, linea_fin: None, firma: format!("fn {nombre}()"), doc: String::new(), contenedor: None },
         }
+    }
+
+    #[test]
+    fn lo_tapado_no_cuenta_como_uso_y_las_lineas_no_se_mueven() {
+        let t = "// revisar GuardarPartida
+let a = \"GuardarPartida falló\";
+CargarPartida::new();
+";
+        let com = (0, t.find("\n").unwrap());
+        let a = t.find('"').unwrap();
+        let tex = (a, t[a + 1..].find('"').unwrap() + a + 2);
+        assert_eq!(identificadores_sin(t, &[com, tex]), vec!["CargarPartida"]);
+        // Sin rangos es lo léxico de siempre.
+        assert_eq!(identificadores_sin(t, &[]), identificadores(t));
+        // Las líneas de uso tampoco cuentan lo tapado.
+        assert_eq!(lineas_de_uso(t, "GuardarPartida", &[com, tex], 4), Vec::<usize>::new());
+        assert_eq!(lineas_de_uso(t, "GuardarPartida", &[], 4), vec![1, 2]);
+        assert_eq!(lineas_de_uso(t, "CargarPartida", &[com, tex], 4), vec![3]);
+        // Un rango que corta una letra de varios bytes no rompe el texto.
+        let u = "x = ñandú(); Real();";
+        assert_eq!(identificadores_sin(u, &[(4, 5)]), vec!["Real"]);
     }
 
     #[test]

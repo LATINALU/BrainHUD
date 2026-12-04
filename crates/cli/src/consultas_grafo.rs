@@ -45,22 +45,16 @@ pub fn mapa(app: &App, proyecto: &str, max_archivos: usize) -> anyhow::Result<St
     Ok(out)
 }
 
-/// Líneas de un archivo donde aparece un nombre como palabra entera (hasta `max`).
+/// Líneas de un archivo donde se usa un nombre (hasta `max`), sin contar comentarios ni textos.
 fn lineas_con(ruta: &str, nombre: &str, max: usize) -> Vec<usize> {
+    use brainhud_dominio::puertos::ExtractorSimbolos;
     let Some(t) = leer(ruta) else { return Vec::new() };
-    let es_id = |c: char| c.is_alphanumeric() || c == '_';
-    t.lines()
-        .enumerate()
-        .filter(|(_, l)| {
-            l.match_indices(nombre).any(|(i, _)| {
-                let antes = l[..i].chars().next_back().is_none_or(|c| !es_id(c));
-                let despues = l[i + nombre.len()..].chars().next().is_none_or(|c| !es_id(c));
-                antes && despues
-            })
-        })
-        .map(|(i, _)| i + 1)
-        .take(max)
-        .collect()
+    let tapar = ruta
+        .rsplit_once('.')
+        .and_then(|(_, ext)| brainhud_dominio::simbolo::Lenguaje::por_extension(ext))
+        .map(|l| brainhud_infraestructura::arbol::ExtractorArbol::new().sin_codigo(l, &t))
+        .unwrap_or_default();
+    brainhud_dominio::referencias::lineas_de_uso(&t, nombre, &tapar, max)
 }
 
 pub fn impacto(app: &App, nombre: &str, proyecto: Option<&str>) -> anyhow::Result<String> {

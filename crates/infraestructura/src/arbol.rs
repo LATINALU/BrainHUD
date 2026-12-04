@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use tree_sitter::{Language, Node, Parser, Tree};
 
 use brainhud_dominio::puertos::ExtractorSimbolos;
+use brainhud_dominio::referencias::identificadores_sin;
 use brainhud_dominio::simbolo::{Lenguaje, Simbolo, TipoSimbolo};
 use brainhud_dominio::texto::recortar;
 
@@ -404,14 +405,15 @@ impl Recorrido<'_> {
     }
 }
 
-impl ExtractorSimbolos for ExtractorArbol {
-    fn extraer(&self, lenguaje: Lenguaje, texto: &str) -> Vec<Simbolo> {
+impl ExtractorArbol {
+    /// Los símbolos y el árbol, si se puede confiar en él (si el archivo cayó a las regex, `None`).
+    fn simbolos_y_arbol(&self, lenguaje: Lenguaje, texto: &str) -> (Vec<Simbolo>, Option<Tree>) {
         if texto.len() > 2_000_000 {
-            return self.regex.extraer(lenguaje, texto);
+            return (self.regex.extraer(lenguaje, texto), None);
         }
         let tsx = lenguaje == Lenguaje::TypeScript && (texto.contains("/>") || texto.contains("</"));
         let Some(arbol) = analizar(lenguaje, texto, tsx).or_else(|| if tsx { analizar(lenguaje, texto, false) } else { None }) else {
-            return self.regex.extraer(lenguaje, texto);
+            return (self.regex.extraer(lenguaje, texto), None);
         };
         let raiz = arbol.root_node();
         let mut r = Recorrido { l: lenguaje, src: texto, out: Vec::new(), clase_archivo: None };
@@ -436,10 +438,82 @@ impl ExtractorSimbolos for ExtractorArbol {
         if errores || (r.out.is_empty() && texto.lines().count() > 30) {
             let por_regex = self.regex.extraer(lenguaje, texto);
             if por_regex.len() > r.out.len() {
-                return por_regex;
+                return (por_regex, None);
             }
         }
-        r.out
+        let confiable = !errores;
+        (r.out, confiable.then_some(arbol))
+    }
+}
+
+impl ExtractorSimbolos for ExtractorArbol {
+    fn extraer(&self, lenguaje: Lenguaje, texto: &str) -> Vec<Simbolo> {
+        self.simbolos_y_arbol(lenguaje, texto).0
+    }
+
+    /// Con el mismo árbol de los símbolos, los usos saltan comentarios y textos. Sin árbol confiable
+    /// (sin gramática, archivo enorme o muy roto), los usos son léxicos como siempre.
+    fn analizar(&self, lenguaje: Lenguaje, texto: &str) -> (Vec<Simbolo>, Vec<String>) {
+        let (simbolos, arbol) = self.simbolos_y_arbol(lenguaje, texto);
+        let mut tapar = Vec::new();
+        if let Some(a) = &arbol {
+            rangos_sin_codigo(a.root_node(), &mut tapar);
+        }
+        (simbolos, identificadores_sin(texto, &tapar))
+    }
+
+    fn sin_codigo(&self, lenguaje: Lenguaje, texto: &str) -> Vec<(usize, usize)> {
+        let mut tapar = Vec::new();
+        if let (_, Some(a)) = self.simbolos_y_arbol(lenguaje, texto) {
+            rangos_sin_codigo(a.root_node(), &mut tapar);
+        }
+        tapar
+    }
+}
+
+/// Si un nodo es un comentario.
+fn es_comentario(k: &str) -> bool {
+    k.contains("comment")
+}
+
+/// Si un nodo es un texto literal (cadena, docstring, bloque de texto).
+fn es_texto(k: &str) -> bool {
+    (k.contains("string") && !es_incrustado(k)) || k == "text_block" || k == "char_literal"
+}
+
+/// Si el nodo es código incrustado en un texto (`${f()}`, `{x}` de f-strings, `$x` de Dart/Kotlin).
+/// Las gramáticas lo llaman `*interpolation*` o `*substitution*`; `template_chars` (Dart) es texto.
+fn es_incrustado(k: &str) -> bool {
+    k.contains("interpolation") || k.contains("substitution")
+}
+
+/// Si dentro del nodo hay código incrustado, a cualquier profundidad.
+fn tiene_codigo_dentro(n: Node) -> bool {
+    let mut c = n.walk();
+    let hijos: Vec<Node> = n.named_children(&mut c).collect();
+    hijos.into_iter().any(|h| es_incrustado(h.kind()) || tiene_codigo_dentro(h))
+}
+
+/// Rangos de bytes que no son código: comentarios enteros y textos (salvo su código incrustado).
+fn rangos_sin_codigo(n: Node, out: &mut Vec<(usize, usize)>) {
+    let k = n.kind();
+    let mut c = n.walk();
+    if es_comentario(k) || (es_texto(k) && !tiene_codigo_dentro(n)) {
+        out.push((n.start_byte(), n.end_byte()));
+    } else if es_texto(k) {
+        // Texto con código adentro: se tapa todo menos lo incrustado (y los envoltorios que lo contienen).
+        for h in n.children(&mut c) {
+            if es_incrustado(h.kind()) || (es_texto(h.kind()) && tiene_codigo_dentro(h)) {
+                rangos_sin_codigo(h, out);
+            } else {
+                out.push((h.start_byte(), h.end_byte()));
+            }
+        }
+    } else {
+        // Código (también lo incrustado): se recorre.
+        for h in n.children(&mut c) {
+            rangos_sin_codigo(h, out);
+        }
     }
 }
 
@@ -493,6 +567,95 @@ fn inicio_real(n: Node) -> usize {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    fn usos(l: Lenguaje, t: &str) -> Vec<String> {
+        ExtractorArbol::new().analizar(l, t).1
+    }
+
+    #[test]
+    fn los_usos_no_cuentan_comentarios_ni_textos() {
+        let rust = "/// Llama a DocTipo.
+fn f() {
+    // revisar GuardarPartida
+    let a = \"GuardarPartida falló\";
+    CargarPartida::new();
+}
+";
+        let u = usos(Lenguaje::Rust, rust);
+        assert!(u.contains(&"CargarPartida".to_string()), "{u:?}");
+        assert!(!u.iter().any(|x| x == "GuardarPartida" || x == "DocTipo"), "{u:?}");
+    }
+
+    #[test]
+    fn la_interpolacion_si_es_codigo() {
+        let js = "// MencionTipo
+const t = `total: ${CalcularTotal()} de TextoSuelto`;
+";
+        let u = usos(Lenguaje::JavaScript, js);
+        assert!(u.contains(&"CalcularTotal".to_string()), "{u:?}");
+        assert!(!u.iter().any(|x| x == "MencionTipo" || x == "TextoSuelto"), "{u:?}");
+    }
+
+    #[test]
+    fn docstrings_y_comentarios_de_otros_lenguajes() {
+        let py = "def f():
+    \"\"\"Usa ViejaClase.\"\"\"
+    # OtraMencion
+    return NuevaClase()
+";
+        let u = usos(Lenguaje::Python, py);
+        assert_eq!(u, vec!["NuevaClase"], "{u:?}");
+        let dart = "void f() {
+  // MencionDart
+  print('TextoDart');
+  final x = UsoDart();
+}
+";
+        let u = usos(Lenguaje::Dart, dart);
+        assert!(u.contains(&"UsoDart".to_string()) && !u.iter().any(|x| x == "MencionDart" || x == "TextoDart"), "{u:?}");
+    }
+
+    #[test]
+    fn interpolacion_en_cada_lenguaje() {
+        // (lenguaje, código, uso real dentro del texto, mención que no es uso)
+        let casos = [
+            (Lenguaje::Python, "x = f\"total {CalcularPy()} en MencionPy\"\n", "CalcularPy", "MencionPy"),
+            (Lenguaje::Dart, "void f() { print('total ${CalcularDart()} en MencionDart'); }\n", "CalcularDart", "MencionDart"),
+            (Lenguaje::Kotlin, "fun f() { println(\"total ${CalcularKt()} en MencionKt\") }\n", "CalcularKt", "MencionKt"),
+            (Lenguaje::CSharp, "class A { void F() { var s = $\"total {CalcularCs()} en MencionCs\"; } }\n", "CalcularCs", "MencionCs"),
+            (Lenguaje::TypeScript, "const s: string = `total ${CalcularTs()} en MencionTs`;\n", "CalcularTs", "MencionTs"),
+        ];
+        for (l, codigo, uso, mencion) in casos {
+            let u = usos(l, codigo);
+            assert!(u.iter().any(|x| x == uso), "{l:?}: falta {uso} en {u:?}");
+            assert!(!u.iter().any(|x| x == mencion), "{l:?}: {mencion} es texto, no uso: {u:?}");
+        }
+    }
+
+    #[test]
+    fn comentarios_y_textos_de_go_gdscript_y_lua() {
+        let casos = [
+            (Lenguaje::Go, "package m\n// MencionGo\nfunc f() { s := \"TextoGo\"; UsoGo() }\n", "UsoGo", ["MencionGo", "TextoGo"]),
+            (Lenguaje::GdScript, "extends Node\n# MencionGd\nfunc f():\n\tvar s = \"TextoGd\"\n\tUsoGd.new()\n", "UsoGd", ["MencionGd", "TextoGd"]),
+            (Lenguaje::Lua, "-- MencionLua\nlocal s = \"TextoLua\"\nUsoLua.crear()\n", "UsoLua", ["MencionLua", "TextoLua"]),
+        ];
+        for (l, codigo, uso, no) in casos {
+            let u = usos(l, codigo);
+            assert!(u.iter().any(|x| x == uso), "{l:?}: falta {uso} en {u:?}");
+            assert!(!u.iter().any(|x| no.contains(&x.as_str())), "{l:?}: {u:?}");
+        }
+    }
+
+    #[test]
+    fn analizar_da_los_mismos_simbolos_que_extraer() {
+        let rust = "pub struct Caja;
+impl Caja {
+    pub fn cobrar(&self) {}
+}
+";
+        let e = ExtractorArbol::new();
+        assert_eq!(e.analizar(Lenguaje::Rust, rust).0, e.extraer(Lenguaje::Rust, rust));
+    }
 
     fn sacar(l: Lenguaje, t: &str) -> Vec<Simbolo> {
         ExtractorArbol::new().extraer(l, t)
