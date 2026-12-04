@@ -137,7 +137,15 @@ enum Orden {
         proyecto: Option<String>,
     },
     /// Primera vez: pregunta qué carpetas y qué memorias de agentes puede leer, y crea tu cerebro.
-    Iniciar,
+    /// Con `--carpeta`/`--memoria` no pregunta: concede exactamente eso (para scripts e instalaciones automáticas).
+    Iniciar {
+        /// Carpeta de proyectos que BrainHUD puede leer (se puede repetir).
+        #[arg(long = "carpeta")]
+        carpetas: Vec<String>,
+        /// Memoria de agente que puede leer, por su id de `brainhud permiso` (se puede repetir).
+        #[arg(long = "memoria")]
+        memorias: Vec<String>,
+    },
     /// Conecta BrainHUD con tus agentes (Codex, Gemini, Antigravity, Cursor, Devin, Copilot, Cline, Roo, OpenCode, Kilo, Zed…).
     /// Sin argumentos: la lista y cuáles hay en esta máquina.
     Instalar {
@@ -530,7 +538,8 @@ fn correr(orden: Orden) -> Result<()> {
         Orden::Estado => print!("{}", diagnostico(&app)?),
         Orden::Mapa { proyecto, archivos } => print!("{}", consultas_grafo::mapa(&app, &proyecto, archivos)?),
         Orden::Impacto { nombre, proyecto } => print!("{}", consultas_grafo::impacto(&app, &nombre, proyecto.as_deref())?),
-        Orden::Iniciar => permisos::asistente(&app)?,
+        Orden::Iniciar { carpetas, memorias } if carpetas.is_empty() && memorias.is_empty() => permisos::asistente(&app)?,
+        Orden::Iniciar { carpetas, memorias } => println!("{}", permisos::conceder(&app, carpetas, memorias)?),
         Orden::Instalar { agentes, todos, quitar, si } => {
             let casa = instalar::casa();
             let ids: Vec<String> = if todos {

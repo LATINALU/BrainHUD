@@ -31,6 +31,8 @@ jobs:
           printf '/// Guarda la partida.\npub fn guardar_partida() {}\n' > "$casa/code/app/src/lib.rs"
           export HOME="$casa" USERPROFILE="$casa" BRAINHUD_DATOS="$RUNNER_TEMP/datos"
           echo "{\"source\":\"startup\",\"cwd\":\"$casa/code/app\"}" | sh bin/brainhud.sh hook inicio
+          # Sin permiso BrainHUD no lee nada (así debe ser): se concede la carpeta de prueba, sin preguntas.
+          bin/brainhud iniciar --carpeta "$casa/code"
           bin/brainhud indexar
           bin/brainhud codigo guardar partida | grep -q guardar_partida
           bin/brainhud hud --fondo --sin-navegador

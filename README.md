@@ -17,6 +17,7 @@ aprende (`recordar`) lo saben todos los demás.
 
 ```
 brainhud iniciar          # elige qué carpetas de proyectos y qué memorias de agentes puede leer
+brainhud iniciar --carpeta ~/code   # lo mismo sin preguntas (scripts e instalaciones automáticas)
 brainhud instalar         # lista tus agentes; `brainhud instalar --todos` los conecta (con respaldo de cada archivo)
 brainhud hud              # el cerebro en vivo en el navegador
 ```
