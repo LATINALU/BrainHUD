@@ -1,0 +1,63 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.sh\" hook inicio \\; . \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.exe\" hook inicio",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.sh\" hook pedido \\; . \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.exe\" hook pedido",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.sh\" hook antes \\; . \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.exe\" hook antes",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.sh\" hook herramienta \\; . \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.exe\" hook herramienta",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.sh\" hook fin \\; . \"${CLAUDE_PLUGIN_ROOT}/bin/brainhud.exe\" hook fin",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ]
+  }
+}

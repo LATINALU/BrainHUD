@@ -1,0 +1,21 @@
+[package]
+name = "brainhud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "brainhud"
+path = "src/main.rs"
+
+[dependencies]
+brainhud-dominio = { path = "../dominio" }
+brainhud-aplicacion = { path = "../aplicacion" }
+brainhud-infraestructura = { path = "../infraestructura" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

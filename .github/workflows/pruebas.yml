@@ -1,0 +1,37 @@
+# Pruebas y clippy en Windows, macOS y Linux con cada push y pull request, más un humo de punta a punta
+# con una casa vacía: indexa un proyecto inventado, lo encuentra y abre el HUD en segundo plano.
+name: pruebas
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo test
+      - run: cargo clippy --all-targets -- -D warnings
+      - name: Desde cero
+        shell: bash
+        run: |
+          set -e
+          sh herramientas/construir.sh
+          casa="$RUNNER_TEMP/casa"
+          mkdir -p "$casa/code/app/src"
+          printf '[package]\nname = "app"\n' > "$casa/code/app/Cargo.toml"
+          printf '/// Guarda la partida.\npub fn guardar_partida() {}\n' > "$casa/code/app/src/lib.rs"
+          export HOME="$casa" USERPROFILE="$casa" BRAINHUD_DATOS="$RUNNER_TEMP/datos"
+          echo "{\"source\":\"startup\",\"cwd\":\"$casa/code/app\"}" | sh bin/brainhud.sh hook inicio
+          bin/brainhud indexar
+          bin/brainhud codigo guardar partida | grep -q guardar_partida
+          bin/brainhud hud --fondo --sin-navegador
+          bin/brainhud hud --fondo --sin-navegador | grep -q "ya está abierto"

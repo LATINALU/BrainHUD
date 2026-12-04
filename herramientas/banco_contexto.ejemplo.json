@@ -1,0 +1,41 @@
+{
+ "_nota": "Banco de ejemplo para medir el contexto automático. El tuyo va en ~/.brainhud/banco_contexto.json (o BRAINHUD_BANCO): agrega pedidos reales con el tema que deberían traer (`espera` = parte de la ruta de la nota esperada) y charla que debería callar.",
+ "pedidos": [
+  {
+   "p": "listo, inicia el proyecto",
+   "callar": true
+  },
+  {
+   "p": "sigue",
+   "callar": true
+  },
+  {
+   "p": "ok dale continua con lo siguiente",
+   "callar": true
+  },
+  {
+   "p": "si hazlo y haz commit",
+   "callar": true
+  },
+  {
+   "p": "perfecto gracias, ahora pushea todo",
+   "callar": true
+  },
+  {
+   "p": "revisa que todo funcione bien y avisame",
+   "callar": true
+  },
+  {
+   "p": "que opinas, cual es la mejor opcion?",
+   "callar": true
+  },
+  {
+   "p": "eso no funciono, intenta de otra forma",
+   "callar": true
+  },
+  {
+   "p": "ya quedo? que falta?",
+   "callar": true
+  }
+ ]
+}

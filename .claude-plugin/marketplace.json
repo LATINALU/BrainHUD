@@ -1,0 +1,14 @@
+{
+  "name": "brainhud",
+  "description": "BrainHUD: memoria universal para agentes de IA, con el código de tus proyectos.",
+  "owner": {
+    "name": "TheosKEK"
+  },
+  "plugins": [
+    {
+      "name": "brainhud",
+      "source": "./",
+      "description": "Memoria de contexto para Claude: tus notas, el código de todos tus proyectos y tus skills, para reutilizar lo que ya hiciste."
+    }
+  ]
+}

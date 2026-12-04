@@ -1,0 +1,172 @@
+//! Configuración: dónde viven los datos y qué se indexa.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// `config.json` en la carpeta de datos. Todo es opcional: lo que falta toma
+/// el valor de fábrica.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Carpetas cuyas subcarpetas con código son proyectos (de fábrica: las que existan entre el
+    /// Escritorio, `~/code`, `~/projects`, `~/source/repos`… ver [`raices_de_fabrica`]).
+    pub raices_proyectos: Vec<String>,
+    /// Carpetas sueltas que también son proyectos.
+    pub proyectos_extra: Vec<String>,
+    /// Nombres de carpeta (o rutas) que no se indexan.
+    pub excluir_proyectos: Vec<String>,
+    /// Partes de ruta que no se indexan dentro de los proyectos (p. ej. `vendor/externo`).
+    pub excluir_rutas: Vec<String>,
+    /// Documentos o carpetas de markdown extra.
+    pub documentos_extra: Vec<String>,
+    /// Carpetas con skills (`*/SKILL.md`) además de las de Claude.
+    pub carpetas_skills: Vec<String>,
+    /// Archivos de código más grandes que esto no se leen.
+    pub max_kb_archivo: u64,
+    /// Tope de archivos de código por proyecto.
+    pub max_archivos_proyecto: usize,
+    /// Pasa contexto a Claude en cada pedido (hook UserPromptSubmit).
+    pub contexto_automatico: bool,
+    /// Relevancia mínima (0..1) para que el contexto automático hable.
+    pub umbral_contexto: f64,
+    /// Aprende de lo que Claude lee y edita.
+    pub aprender: bool,
+    /// Suma como proyectos las carpetas donde se usó Claude Code (charlas guardadas y hooks).
+    pub carpetas_de_claude: bool,
+    /// La regla del núcleo: BrainHUD va antes que cualquier skill (hook de inicio y PreToolUse de Skill).
+    pub regla_nucleo: bool,
+    /// Lo que la persona permitió leer. `None` = todavía no se le preguntó: no se lee nada suyo.
+    pub permiso: Option<crate::permiso::Permiso>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            raices_proyectos: raices_de_fabrica(&carpeta_personal()),
+            proyectos_extra: Vec::new(),
+            excluir_proyectos: Vec::new(),
+            excluir_rutas: Vec::new(),
+            documentos_extra: Vec::new(),
+            carpetas_skills: Vec::new(),
+            max_kb_archivo: 512,
+            max_archivos_proyecto: 25_000,
+            contexto_automatico: true,
+            umbral_contexto: 0.6,
+            aprender: true,
+            carpetas_de_claude: true,
+            regla_nucleo: true,
+            permiso: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn cargar(datos: &Path) -> Self {
+        let ruta = datos.join("config.json");
+        match fs::read_to_string(&ruta) {
+            Ok(t) => {
+                let t = t.trim_start_matches('\u{feff}');
+                let mut c: Self = serde_json::from_str(t).unwrap_or_else(|e| {
+                    eprintln!("brainhud: config.json inválido ({e}); uso los valores de fábrica");
+                    Self::default()
+                });
+                // Instalaciones de antes del permiso: quien ya escribió su config eligió qué leer.
+                let tiene = serde_json::from_str::<serde_json::Value>(t).ok().is_some_and(|v| v.get("permiso").is_some());
+                if !tiene && c.permiso.is_none() {
+                    c.permiso = Some(crate::permiso::Permiso::todo());
+                }
+                c
+            }
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// El permiso vigente (sin decidir = denegado).
+    pub fn permiso(&self) -> crate::permiso::Permiso {
+        self.permiso.clone().unwrap_or(crate::permiso::Permiso { concedido: false, cuando: 0, memorias: Vec::new() })
+    }
+
+    pub fn guardar(&self, datos: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(datos)?;
+        fs::write(datos.join("config.json"), serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+}
+
+/// Carpetas donde la gente suele guardar sus proyectos, las que existan en `casa`.
+pub fn raices_de_fabrica(casa: &Path) -> Vec<String> {
+    let mut c: Vec<PathBuf> = Vec::new();
+    // Escritorio: el de siempre, el de OneDrive (Windows) y el de XDG (Linux en otro idioma).
+    for n in ["Desktop", "Escritorio"] {
+        c.push(casa.join(n));
+    }
+    if let Ok(rd) = fs::read_dir(casa) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("OneDrive") {
+                for n in ["Desktop", "Escritorio"] {
+                    c.push(e.path().join(n));
+                }
+            }
+        }
+    }
+    if let Some(x) = escritorio_xdg(casa) {
+        c.push(x);
+    }
+    for n in [
+        "code", "Code", "dev", "Dev", "develop", "Developer", "projects", "Projects", "proyectos", "Proyectos", "src",
+        "repos", "Repos", "git", "GitHub", "workspace", "Workspace", "work", "source/repos", "Documents/GitHub",
+        "Documentos/GitHub", "Documents/Projects", "Documents/projects", "Documentos/Proyectos", "go/src",
+    ] {
+        c.push(casa.join(n));
+    }
+    let mut vistas = std::collections::HashSet::new();
+    c.into_iter()
+        .filter(|p| p.is_dir())
+        // En Windows y macOS `code` y `Code` son la misma carpeta.
+        .filter_map(|p| fs::canonicalize(&p).ok().or(Some(p)))
+        .map(|p| normalizar(&p))
+        .filter(|p| vistas.insert(p.to_lowercase()))
+        .collect()
+}
+
+/// `XDG_DESKTOP_DIR` de `~/.config/user-dirs.dirs` (Linux).
+fn escritorio_xdg(casa: &Path) -> Option<PathBuf> {
+    let t = fs::read_to_string(casa.join(".config/user-dirs.dirs")).ok()?;
+    let l = t.lines().find(|l| l.trim_start().starts_with("XDG_DESKTOP_DIR="))?;
+    let v = l.split_once('=')?.1.trim().trim_matches('"');
+    let v = v.replace("$HOME", &casa.to_string_lossy());
+    Some(PathBuf::from(v))
+}
+
+/// `%USERPROFILE%` o `$HOME`.
+pub fn carpeta_personal() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `~/.claude`, o `CLAUDE_CONFIG_DIR` si está puesto.
+pub fn carpeta_claude() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| carpeta_personal().join(".claude"))
+}
+
+/// Carpeta de datos: `BRAINHUD_DATOS` o `~/.brainhud`. No se usa la del plugin
+/// porque Claude Code la borra al desinstalar y lo aprendido se perdería.
+pub fn carpeta_datos() -> PathBuf {
+    // Vacía cuenta como no puesta (si no, se crearía una base nueva en la carpeta actual).
+    std::env::var_os("BRAINHUD_DATOS")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| carpeta_personal().join(".brainhud"))
+}
+
+/// Ruta absoluta con `/`.
+pub fn normalizar(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.strip_prefix("//?/").unwrap_or(&s).to_string();
+    s.trim_end_matches('/').to_string()
+}

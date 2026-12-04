@@ -1,0 +1,316 @@
+# BrainHUD
+
+**Una memoria universal para tus agentes de IA, en Rust.** BrainHUD junta lo que tus agentes aprendieron de ti (las
+memorias e instrucciones de Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Devin/Windsurf, Cline…), las
+reglas de cada proyecto (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules`, `.github/copilot-instructions.md`…) y
+**el código de todos tus proyectos**, y se lo da a cualquier agente por MCP justo cuando lo necesita: para que
+reutilice lo que ya hiciste, respete lo que decidiste y no vuelva a averiguar lo que ya está anotado. Lo que un agente
+aprende (`recordar`) lo saben todos los demás.
+
+- **Local y con permiso.** Recién instalado no lee nada tuyo: te pregunta qué carpetas y qué memorias puede usar
+  (`brainhud iniciar`, la pantalla de bienvenida del HUD o tu propio agente en la charla). Todo queda en
+  `~/.brainhud`; nada se sube a ningún lado. `brainhud permiso --revocar` borra el índice.
+- **Cualquier agente.** `brainhud instalar` lo conecta con Codex, Gemini CLI, Antigravity, Cursor, Devin Local,
+  GitHub Copilot, Cline, Roo Code, OpenCode, Kilo Code y Zed (y con Claude Code como plugin, con hooks).
+
+## Empezar
+
+```
+brainhud iniciar          # elige qué carpetas de proyectos y qué memorias de agentes puede leer
+brainhud instalar         # lista tus agentes; `brainhud instalar --todos` los conecta (con respaldo de cada archivo)
+brainhud hud              # el cerebro en vivo en el navegador
+```
+
+### Agentes
+
+| Agente | Qué escribe `brainhud instalar <id>` | Instrucciones globales |
+|---|---|---|
+| Claude Code (`claude`) | plugin: MCP + hooks + skills (`claude plugin install`) | — |
+| OpenAI Codex (`codex`) | `[mcp_servers.brainhud]` en `~/.codex/config.toml` | `~/.codex/AGENTS.md` |
+| Gemini CLI (`gemini`) | `mcpServers` en `~/.gemini/settings.json` | `~/.gemini/GEMINI.md` |
+| Google Antigravity (`antigravity`) | `mcpServers` en `~/.gemini/config/mcp_config.json` | `~/.gemini/GEMINI.md` |
+| Cursor / Grok Build (`cursor`) | `mcpServers` en `~/.cursor/mcp.json` | `AGENTS.md` de cada proyecto |
+| Devin Local / Windsurf (`devin`) | `mcpServers` en `%APPDATA%\devin\mcp_config.json` (`~/.config/devin/` en macOS/Linux) | `~/.devin/global_rules.md` |
+| GitHub Copilot (`copilot`) | `mcpServers` (stdio) en `~/.copilot/mcp-config.json` | `AGENTS.md` / `.github/copilot-instructions.md` |
+| Cline (`cline`) | `cline_mcp_settings.json` | `Documents/Cline/Rules` |
+| Roo Code (`roo`) | `mcp_settings.json` | `~/.roo/rules` |
+| OpenCode (`opencode`) | `mcp` (local) en `~/.config/opencode/opencode.json` | `~/.config/opencode/AGENTS.md` |
+| Kilo Code (`kilo`) | `mcp` (local) en `~/.config/kilo/kilo.json` | `~/.config/kilo/AGENTS.md` |
+| Zed (`zed`) | `context_servers` en su `settings.json` | `AGENTS.md` de Zed |
+| Continue (`continue`) | muestra el bloque YAML para pegar | — |
+
+Nunca reemplaza un archivo: lee lo que hay, agrega solo la entrada `brainhud`, guarda un `.brainhud-respaldo` la
+primera vez y, si el archivo tiene comentarios (JSONC), no lo toca y te muestra el bloque para pegarlo. Lo que deja en
+las instrucciones va entre marcas `<!-- brainhud -->`; `brainhud instalar --quitar` lo deshace. El binario se copia a
+`~/.brainhud/bin` para que las configuraciones no dependan de dónde esté el repositorio. **Devin en la nube** no puede
+lanzar un programa de tu PC: usa Devin Local.
+
+Claude Code es el único que hoy recibe además el contexto automático por hooks (al iniciar sesión, en cada pedido y al
+editar). Los demás usan las herramientas MCP y las instrucciones; Codex, Gemini, Antigravity, Cursor, Devin y Copilot ya
+tienen hooks propios y son el siguiente paso.
+
+### La memoria universal
+
+`recordar` (herramienta MCP) guarda una nota en `~/.brainhud/memory/` con el mismo formato que la memoria de Claude Code
+(`name`, `description`, `metadata.type`: `feedback` para reglas, `project`, `user`, `reference`), firmada con el agente
+que la escribió, y la indexa al momento: la próxima consulta de cualquier agente ya la ve. Si ya existe una nota con ese
+nombre, le agrega una sección fechada.
+
+## Qué hace
+
+- **Indexa tus proyectos.** Cada carpeta de tus carpetas de código (o donde usaste Claude Code) con `Cargo.toml`, `package.json`, `pubspec.yaml`,
+  `project.godot`, `pyproject.toml`, `.csproj`, `go.mod`… es un proyecto. De su código saca funciones, métodos, clases,
+  structs, traits, interfaces, componentes, señales y constantes, con firma, comentario de documentación y
+  `archivo:línea-línea`. Lenguajes: Rust, TypeScript, JavaScript, Dart, GDScript, Python, C#, Go, Java, Kotlin, C, C++
+  y Lua. Respeta `.gitignore` y salta `node_modules`, `target`, `build`, `.godot`, `addons`, generados (`*.g.dart`,
+  `*.min.js`…) y minificados.
+- **Busca código para reutilizar** en español o en inglés: «guardar partida» encuentra `save_game`, «cobro» encuentra
+  `payment` (diccionario de ~100 grupos de términos de programación). Parte `camelCase` y `snake_case`.
+- **«Sobre» un tema:** qué notas leer primero (con el tramo de líneas), las decisiones anotadas que lo tocan, el código
+  que esas notas citan, el código propio reutilizable y las skills que aplican. Un `MEMORY.md` que nombra una nota en
+  una línea que coincide la trae (motivo «índice»).
+- **Aprende de tu uso:** los hooks registran qué archivos lee y edita Claude en cada charla; lo que se usa junto queda
+  unido y la nota que se suele leer con la primera aparece sola (motivo «aprendido»).
+- **Notas parecidas:** cada nota es un vector TF-IDF de sus raíces (nombre y descripción pesan triple) y se comparan
+  por coseno. `brainhud parecidas <nota>` dice de qué otras está cerca y qué palabras comparten; sin nota, lista los
+  pares de memorias más parecidos. Cuando Claude crea una memoria que se parece a otra (≥ 35 %), el hook le avisa
+  para que sume a la que ya existe en vez de duplicarla; el médico marca las memorias casi iguales (≥ 70 %) y las
+  «partes de lo mismo» (`historial` y `historial_2`) que no se nombran. Dos `README.md` de proyectos distintos se
+  parecen a propósito (misma plantilla) y no cuentan.
+- **Contexto automático:** en cada pedido con al menos dos palabras de contenido, si la memoria conoce el tema
+  (relevancia ≥ `umbral_contexto`), le pasa a Claude un resumen de hasta 2500 caracteres.
+- **HUD visual:** `brainhud hud` (o `/brainhud:hud`) abre en el navegador el mapa en vivo: la memoria en el
+  hemisferio izquierdo y los proyectos y su código en el derecho. Cada archivo que Claude lee o edita late en el mapa,
+  el salto de uno a otro deja el camino de la charla y abajo corre el «río» de los últimos 10 minutos por sesión. Busca
+  temas o código y los resultados se iluminan con rayos del color de su motivo; un clic abre la nota (leída o con
+  números de línea, y con sus parecidas), la ficha del proyecto o el archivo con sus símbolos y su código. Las notas
+  parecidas que no se nombran se unen con un hilo rosa punteado.
+- **Médico de la memoria:** enlaces rotos, memorias que `MEMORY.md` no lista, encabezados incompletos, índice que no
+  entra en las 200 líneas que Claude lee al arrancar, memorias casi iguales.
+
+## Arquitectura (DDD)
+
+```
+crates/
+  dominio/          entidades (Nota, Proyecto, Simbolo, Habilidad), texto (raíces, sinónimos, cobertura),
+                    búsqueda (puntaje, tramo, decisiones, código citado), aprendizaje, salud y puertos (traits)
+  aplicacion/       casos de uso: Indexar (incremental y en paralelo), Sobre, BuscarCodigo, Proyectos, ArmarMapa,
+                    RevisarSalud, RegistrarToque
+  infraestructura/  config, fuente en disco, extractores por regex, SQLite + FTS5
+  cli/              binario `brainhud`: consola, servidor MCP (stdio), hooks y HUD web (hud/ + src/hud/)
+```
+
+El dominio no conoce SQLite ni el disco: la aplicación usa los puertos (`Almacen`, `FuenteConocimiento`,
+`ExtractorSimbolos`) y la infraestructura los implementa. El texto se guarda en FTS5 ya normalizado por el dominio, así
+que la misma regla parte y raíza al indexar y al buscar.
+
+## Instalar
+
+Con Claude Code se instala como plugin (abajo); con cualquier otro agente, baja o compila el binario y corre `brainhud iniciar` y `brainhud instalar`.
+
+**Con una versión publicada (sin Rust).** Baja de *Releases* el `.zip` de tu sistema (`windows-x64`, `macos-arm64`,
+`macos-x64`, `linux-x64`), descomprímelo donde quieras dejarlo y regístralo:
+
+```
+claude plugin marketplace add /ruta/a/brainhud
+claude plugin install brainhud@brainhud
+```
+
+**Desde el código (con Rust).** Clona el repositorio, regístralo igual y abre Claude Code: en la primera sesión el
+plugin ve que falta el programa y lo compila solo en segundo plano (un par de minutos; el registro queda en
+`bin/compilar.log`). Si prefieres compilarlo antes: `sh herramientas/construir.sh` (o
+`powershell -File herramientas\construir.ps1`). Requisitos: [Rust](https://rustup.rs) estable y un compilador de C
+(en Windows, las *Build Tools* de Visual Studio; en macOS, `xcode-select --install`), porque SQLite se compila adentro.
+
+Cierra y vuelve a abrir Claude Code después de instalar.
+
+### La primera vez
+
+Recién instalado, BrainHUD no lee nada: el agente te ofrece crear tu cerebro (o corres `brainhud iniciar`, o usas la
+pantalla de bienvenida del HUD) y eliges qué carpetas y qué memorias. Con eso indexa en segundo plano. Busca proyectos (carpetas con
+`Cargo.toml`, `package.json`, `pubspec.yaml`, `project.godot`, `pyproject.toml`, `go.mod`, `.csproj`… o con `.git`) en:
+
+- las carpetas habituales que existan en tu equipo: Escritorio (también dentro de OneDrive y el de Linux en otro
+  idioma), `~/code`, `~/dev`, `~/Developer`, `~/projects`, `~/src`, `~/repos`, `~/git`, `~/workspace`,
+  `~/source/repos`, `~/Documents/GitHub`…;
+- cada carpeta donde ya usaste Claude Code (sale de tus charlas guardadas) y cada una donde abras una sesión nueva:
+  se suma sola y se indexa en ese momento.
+
+Las notas salen de la memoria de Claude Code (`~/.claude/projects/*/memory`), de tu `~/.claude/CLAUDE.md` y de los
+`README`, `CLAUDE.md` y `docs/` de cada proyecto. Si todavía no tienes memorias, el cerebro empieza solo con código y
+se llena a medida que Claude anota cosas (o con `/brainhud:recordar`).
+
+Para ver qué encontró y qué falta: `brainhud estado` (dónde mira, cuántos proyectos salieron de cada carpeta, si hay
+memoria y una lista «Qué falta»). El HUD (`/brainhud:hud`) también lo explica si el cerebro está vacío.
+
+### Qué trae el plugin
+
+| Qué | Cómo |
+|---|---|
+| Buscar código para reutilizar | `/brainhud:reusar guardar partida en json` o la herramienta MCP `buscar_codigo` |
+| Qué se sabe de un tema | `/brainhud:sobre autenticación` o la herramienta MCP `sobre` |
+| Proyectos y su ficha (con git en vivo) | `/brainhud:proyectos`, `/brainhud:proyectos mi-app` |
+| Orientarse en un proyecto | herramienta MCP `mapa_repo`, `brainhud mapa <proyecto>`: los archivos centrales y lo que exponen en ~1 500 tokens |
+| Quién se entera si cambio algo | herramienta MCP `impacto`, `brainhud impacto <símbolo>` |
+| Cuánto cuesta y cuánto aporta | `brainhud metricas`, panel **Rendimiento** del HUD |
+| Guardián de arquitectura | herramienta MCP `arquitectura`, `brainhud arquitectura <proyecto> [--proponer]`; al editar avisa solo si la edición rompe una regla |
+| Qué pruebas correr tras un cambio | herramienta MCP `pruebas`, `brainhud pruebas <proyecto> [archivos]` (sin archivos: lo que git tiene sin commit) |
+| Anotar algo reutilizable | `/brainhud:recordar …` |
+| Revisar la memoria | `/brainhud:salud` |
+| Notas que hablan de lo mismo | herramienta MCP `parecidas`, `brainhud parecidas <nota>` |
+| Ver el mapa en vivo | `/brainhud:hud` o `brainhud hud` |
+| Reindexar | `/brainhud:indexar` (además se reindexa solo, en segundo plano, al abrir una sesión si pasaron 10 min) |
+
+### La regla del núcleo
+
+BrainHUD es el **núcleo** por el que pasa todo el conocimiento, y va **por encima de las skills**:
+
+- Al empezar cada sesión, Claude recibe la regla: antes de cargar o seguir una skill (y antes de una tarea no trivial)
+  consulta el núcleo (`sobre`, `buscar_codigo`); si lo anotado en la memoria choca con una skill, manda la memoria
+  (la skill es el procedimiento, el núcleo es el criterio); lo reutilizable vuelve al núcleo con `/brainhud:recordar`.
+- Un hook `PreToolUse` sobre la herramienta `Skill` corre **antes de cada skill**: le recuerda la regla a Claude y le
+  pasa lo que la memoria sabe del tema de esa skill (notas y decisiones).
+- La misma regla va, corta, en las instrucciones del servidor MCP.
+
+Se apaga con `"regla_nucleo": false` en `config.json`.
+
+### Desinstalar
+
+```
+claude plugin uninstall brainhud@brainhud
+claude plugin marketplace remove brainhud
+```
+
+Lo indexado y lo aprendido quedan en `~/.brainhud/` (para no perderlo al reinstalar); bórrala para empezar de cero.
+
+## Consola
+
+```
+brainhud indexar [--proyecto X]       solo lo que cambió (incremental por fecha y tamaño)
+brainhud codigo <consulta> [-p proyecto] [-l lenguaje] [-t tipo] [-n 10] [--json]
+brainhud sobre <tema> [--json]
+brainhud simbolo <NombreExacto>
+brainhud ver <ruta[:desde-hasta]>     solo archivos indexados; nunca .env, claves ni .ssh
+brainhud proyectos [nombre]
+brainhud habilidades [consulta]
+brainhud salud
+brainhud parecidas [nota] [--minimo 0.3] [-n 10] [--todas] [--json]
+brainhud aprendido [ruta] · brainhud olvidar <ruta> [--con otra]
+brainhud mapa <proyecto> [--archivos 40]
+brainhud impacto <símbolo> [--proyecto X]
+brainhud pruebas <proyecto> [archivos…]
+brainhud estado · brainhud config [--iniciar]
+brainhud hud [--fondo] [--sin-navegador] [--puerto N] [--quedarse]
+```
+
+### El HUD
+
+Un servidor web local dentro del mismo binario, sin dependencias nuevas: escucha solo en `127.0.0.1` (puertos
+8780-8789), pide una clave aleatoria que va en la dirección la primera vez y queda en una galleta `HttpOnly`, rechaza
+otros `Host` (contra el *DNS rebinding*) y los POST de otro origen, y sirve la página con una CSP estricta (sin scripts
+de terceros ni CDN). Es de solo lectura salvo el botón «Reindexar». Se apaga solo cuando no queda ninguna pestaña abierta
+por 10 minutos (`--quedarse` lo evita). La página está en `crates/cli/hud/` y se embebe al compilar.
+
+En el centro del cerebro está el **núcleo**: late y manda ondas por la corteza mientras Claude trabaja. Los hooks
+anotan la actividad de cada charla (pensar al llegar un pedido, recordar las notas que le pasó la memoria, cada
+herramienta, cada skill que entra en órbita y cae al núcleo, el fin de la respuesta) y el HUD la recibe en vivo:
+estado arriba, electro de actividad, registro de lo último y rayos del núcleo a cada nota o archivo que se toca.
+Elegir un **proyecto** (en el mapa o en la lista del lateral) lo abre: su constelación se despliega alrededor, con su
+memoria y sus archivos en el anillo de adentro y lo conectado a eso (notas enlazadas o parecidas, proyectos
+hermanos) afuera; el panel lista lo mismo por grupos junto con las decisiones y skills que la memoria le asocia.
+Clic afuera o Esc lo cierra; F lo vuelve a encuadrar.
+
+## Configuración
+
+Todo vive en `~/.brainhud/` (o en `BRAINHUD_DATOS`): `brainhud.db` y `config.json`. No se usa la carpeta de datos del
+plugin porque Claude Code la borra al desinstalar. Sin `config.json` se usan los valores de fábrica (se recalculan en
+cada arranque, así que una carpeta de código nueva se ve sola); `brainhud config --iniciar` lo escribe para editarlo:
+
+| Campo | De fábrica | Para qué |
+|---|---|---|
+| `raices_proyectos` | las habituales que existan (ver arriba) | Carpetas cuyas subcarpetas con código son proyectos |
+| `proyectos_extra` | `[]` | Carpetas sueltas que también son proyectos |
+| `excluir_proyectos` | `[]` | Nombres de carpeta o rutas que no se indexan (clones de terceros) |
+| `excluir_rutas` | `[]` | Partes de ruta que se saltan dentro de un proyecto (`mi-app/terceros`) |
+| `documentos_extra` | `[]` | Markdown extra (archivos o carpetas) |
+| `carpetas_skills` | `[]` | Más carpetas con `*/SKILL.md` |
+| `max_kb_archivo` | `512` | Archivos de código más grandes no se leen |
+| `max_archivos_proyecto` | `25000` | Tope de archivos de código por proyecto |
+| `contexto_automatico` | `true` | Contexto en cada pedido (hook `UserPromptSubmit`) |
+| `umbral_contexto` | `0.6` | Relevancia mínima (0..1) para que hable |
+| `aprender` | `true` | Registrar lo que Claude lee y edita |
+| `carpetas_de_claude` | `true` | Sumar como proyectos las carpetas donde se usó Claude Code |
+| `regla_nucleo` | `true` | La regla del núcleo: BrainHUD antes que las skills (hooks de inicio y antes de cada skill) |
+
+## Privacidad
+
+Nada sale de tu computadora: no hay red, ni telemetría. La base guarda rutas, firmas, comentarios de documentación y el
+texto de tus notas; los hooks guardan rutas tocadas y la hora, nunca el texto de tus mensajes. `ver_codigo` solo abre
+archivos que ya están indexados y se niega con `.env`, claves y `.ssh`. Lo que Claude lee de BrainHUD va a Anthropic
+como cualquier archivo que Claude abre.
+
+## Pruebas
+
+```
+cargo test
+```
+
+28 pruebas: reglas de texto, puntaje, tramos y decisiones, salud, notas parecidas, aprendizaje, extractores por lenguaje y una de punta
+a punta (memoria y proyectos inventados → indexar → buscar código y temas → aprender → borrar).
+
+## Cómo se paga solo
+
+El contexto automático cuesta tokens en cada pedido, así que se mide: `python herramientas/banco_contexto.py`
+corre un banco de pedidos (charla que debe callar y temas que deben traer su nota) sobre una copia de la base.
+Lo que hace que no sea una carga:
+
+- **Charla fuera**: «sigue», «listo, haz commit» no reciben nada.
+- **Palabras pesadas por rareza (IDF)**: «proyecto» o «error» no alcanzan para creer que algo es relevante.
+- **Reglas en una línea**: las notas `feedback` del usuario salen cuando el pedido o la carpeta son de su proyecto.
+- **Git en vivo**: lo que git ya sabe (último commit, sin push) no se anota en la memoria; se lee al iniciar.
+- **Grafo de referencias**: al editar un archivo por primera vez en la sesión, una línea dice quién depende de él y
+  qué pruebas correr (solo esas). Se calla si no hay nada que decir.
+
+## Métricas: ¿se paga solo?
+
+Cada cosa que BrainHUD le entrega a Claude (contexto de un pedido, reglas, inicio de sesión, aviso al editar, aviso
+del guardián, respuesta de una herramienta MCP) se anota con su tamaño; un pedido de charla que se calla también.
+`brainhud metricas [--dias 7]` y el panel **Rendimiento** del HUD muestran:
+
+- **tokens entregados** (total, por tipo y por día);
+- **acierto**: de las notas y archivos entregados, cuántos leyó o editó Claude después en la misma sesión;
+- **pedidos sin costo**: los que no recibieron nada;
+- **avisos** al editar y del guardián, y **consultas MCP** con lo que costó cada una;
+- **entregadas y nunca usadas**: candidatas a ruido, para ajustar la memoria o el umbral.
+
+Se guarda 30 días en la misma base (tabla `aportes`).
+
+## Guardián de arquitectura
+
+Reglas de dependencia entre capas, en `<proyecto>/.brainhud/arquitectura.json`
+(`brainhud arquitectura <proyecto> --proponer` imprime uno para empezar). Sin archivo, si el proyecto tiene carpetas
+de capas DDD (`dominio`/`domain`, `aplicacion`/`application`, `infraestructura`/`infrastructure`,
+`presentacion`/`presentation`/`ui`, a cualquier profundidad), se aplica la regla de siempre: el dominio no depende de
+nadie, la aplicación no depende de adaptadores ni de la UI, la infraestructura no depende de la UI.
+
+```json
+{
+  "capas": [{"nombre": "dominio", "carpetas": ["dominio"]}, {"nombre": "io", "carpetas": ["src/io/**"]}],
+  "prohibido": [{"desde": "dominio", "hacia": ["io"], "por": "el dominio es puro"}],
+  "textos": [{"en": "dominio", "texto": "package:supabase", "por": "nada de Supabase en el dominio"}],
+  "ignorar": ["**/test/**", "lib/src/infrastructure/config/**"]
+}
+```
+
+Cuenta como dependencia un import cuya ruta nombra la carpeta de una capa prohibida, o usar en código (no en
+comentarios ni textos) un **tipo** que solo esa capa define. Al editar, el hook avisa únicamente de lo que la edición
+agregó: una violación vieja no se repite en cada cambio.
+
+## Lo que sigue
+
+- Médico con git (commits inexistentes, `archivo:línea` corridos).
+- Extractores con tree-sitter para los lenguajes donde la regex se queda corta.
+
+## Licencia
+
+MIT. Autor: TheosKEK.

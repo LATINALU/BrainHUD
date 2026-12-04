@@ -1,0 +1,24 @@
+//! Dominio de BrainHUD: la memoria de contexto de Claude.
+//!
+//! Aquí viven las entidades (notas, proyectos, símbolos de código, habilidades),
+//! los objetos de valor, las reglas puras (tokenizar, puntuar, olvidar) y los
+//! puertos que la infraestructura implementa. No depende de disco, SQLite ni red.
+
+pub mod actividad;
+pub mod aprendizaje;
+pub mod arquitectura;
+pub mod busqueda;
+pub mod errores;
+pub mod git;
+pub mod metricas;
+pub mod habilidad;
+pub mod nota;
+pub mod parecidas;
+pub mod proyecto;
+pub mod puertos;
+pub mod referencias;
+pub mod salud;
+pub mod simbolo;
+pub mod texto;
+
+pub use errores::{ErrorDominio, Resultado};

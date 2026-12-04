@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es" data-tema="oscuro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>BrainHUD</title>
+<link rel="icon" href="/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="barra">
+  <div class="marca"><img src="/icono.svg" alt="" width="22" height="22"><b>BrainHUD</b></div>
+  <form class="buscador" id="buscador" autocomplete="off">
+    <div class="modos" role="tablist" aria-label="Qué buscar">
+      <button type="button" class="modo activo" data-modo="sobre" role="tab" aria-selected="true">Sobre un tema</button>
+      <button type="button" class="modo" data-modo="codigo" role="tab" aria-selected="false">Código</button>
+    </div>
+    <input id="consulta" type="search" placeholder="¿Qué se sabe de…?  (tecla /)" aria-label="Consulta">
+    <select id="filtro-proyecto" aria-label="Proyecto"><option value="">Todos los proyectos</option></select>
+  </form>
+  <div class="estado" id="estado">
+    <span class="punto" id="punto-vivo" title="En vivo"></span>
+    <span id="cifras">…</span>
+  </div>
+  <div class="acciones">
+    <button type="button" id="btn-indexar" title="Reindexar en segundo plano">Reindexar</button>
+    <button type="button" id="btn-encuadrar" title="Encuadrar (tecla F)">Encuadrar</button>
+    <button type="button" id="btn-tema" title="Tema claro/oscuro" aria-label="Cambiar tema">◐</button>
+  </div>
+</header>
+
+<main class="cuerpo">
+  <aside class="lateral" id="lateral">
+    <section class="bloque" id="bloque-resultados" hidden>
+      <div class="bloque-cabeza"><h2 id="titulo-resultados">Resultados</h2><button type="button" class="cerrar" id="limpiar" aria-label="Limpiar búsqueda">×</button></div>
+      <div id="resultados"></div>
+    </section>
+    <section class="bloque">
+      <h2>Proyectos <span class="cuenta" id="cuenta-proyectos"></span></h2>
+      <input type="search" id="filtro-proyectos" placeholder="Abrir un proyecto…" aria-label="Filtrar proyectos">
+      <div id="lista-proyectos" class="lista-chica lista-proyectos"></div>
+    </section>
+    <section class="bloque">
+      <h2>Rendimiento <span class="cuenta" id="cuenta-metricas">· 7 días</span></h2>
+      <div id="metricas"></div>
+    </section>
+    <section class="bloque">
+      <h2>Capas</h2>
+      <div class="capas" id="capas"></div>
+    </section>
+    <section class="bloque">
+      <h2>Leyenda</h2>
+      <div class="leyenda" id="leyenda"></div>
+    </section>
+    <section class="bloque">
+      <h2>Salud de la memoria <span class="cuenta" id="cuenta-salud"></span></h2>
+      <div id="salud" class="lista-chica"></div>
+    </section>
+    <section class="bloque">
+      <h2>Lo que aprendió <span class="cuenta" id="cuenta-aprendido"></span></h2>
+      <div id="aprendido" class="lista-chica"></div>
+    </section>
+    <section class="bloque">
+      <h2>Skills <span class="cuenta" id="cuenta-skills"></span></h2>
+      <input type="search" id="filtro-skills" placeholder="Filtrar skills" aria-label="Filtrar skills">
+      <div id="skills" class="lista-chica"></div>
+    </section>
+  </aside>
+
+  <section class="centro" id="centro">
+    <div class="escenario">
+      <canvas id="escena" aria-hidden="true"></canvas>
+      <canvas id="lienzo" aria-label="Mapa 3D de la memoria y el código"></canvas>
+      <section class="hud-lado izq" id="lado-proyecto" aria-label="Proyecto en curso" hidden>
+        <div class="hud-rotulo"><span>PROYECTO EN CURSO</span><span id="lp-sesion"></span></div>
+        <div class="lp-nombre" id="lp-nombre">—</div>
+        <div class="lp-sub" id="lp-sub"></div>
+        <div class="lp-git" id="lp-git"></div>
+        <div class="lp-cifras" id="lp-cifras"></div>
+        <div class="lp-capas" id="lp-capas"></div>
+        <div class="hud-rotulo chico"><span>ARCHIVOS DE LA SESIÓN</span><span id="lp-cuenta"></span></div>
+        <div class="lp-arbol" id="lp-arbol"></div>
+        <div class="hud-rotulo chico" id="lp-notas-rotulo" hidden><span>MEMORIA CONSULTADA</span><span id="lp-notas-cuenta"></span></div>
+        <div class="lp-notas" id="lp-notas"></div>
+      </section>
+      <section class="hud-lado der" id="lado-ia" aria-label="Actividad de la IA" hidden>
+        <div class="hud-rotulo"><span>IA · CONTROL NEURAL</span><span id="ia-reloj"></span></div>
+        <div class="ia-estado" id="ia-estado"><i class="ia-pulso"></i><b id="ia-titulo">EN REPOSO</b><small id="ia-detalle">esperando un pedido</small></div>
+        <canvas class="ia-electro" id="ia-electro" aria-hidden="true"></canvas>
+        <div class="ia-cifras" id="ia-cifras"></div>
+        <div class="hud-rotulo chico"><span>FLUJO DE ACCIONES</span><span id="ia-cuenta"></span></div>
+        <ol class="ia-flujo" id="ia-flujo"></ol>
+      </section>
+    </div>
+    <div class="info" id="info" hidden></div>
+    <div class="aviso" id="aviso" hidden></div>
+    <div class="bienvenida" id="bienvenida" hidden></div>
+    <div class="rio" id="rio-caja">
+      <div class="rio-cabeza"><b>En vivo</b> <span id="rio-resumen">últimos 10 minutos</span></div>
+      <canvas id="rio" aria-label="Lo que Claude tocó en los últimos 10 minutos"></canvas>
+    </div>
+  </section>
+
+  <aside class="panel" id="panel" aria-hidden="true">
+    <div class="panel-cabeza">
+      <div class="chips" id="panel-chips"></div>
+      <button type="button" class="cerrar" id="cerrar-panel" aria-label="Cerrar">×</button>
+    </div>
+    <div class="panel-scroll" id="panel-cuerpo"></div>
+  </aside>
+</main>
+<script src="/cerebro3d.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

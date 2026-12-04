@@ -1,0 +1,214 @@
+//! «Sobre»: todo lo que se sabe de un tema, para que Claude no lo vuelva a averiguar.
+
+use std::collections::{HashMap, HashSet};
+
+use brainhud_dominio::busqueda::{
+    self, puntaje, HabilidadEncontrada, InformeSobre, Motivo, NotaEncontrada,
+};
+use brainhud_dominio::nota::{clave_de_ruta, Nota, TipoNota};
+use brainhud_dominio::puertos::{Almacen, FiltroCodigo};
+use brainhud_dominio::texto::{self, ConsultaExpandida};
+use brainhud_dominio::Resultado;
+
+use crate::codigo::BuscarCodigo;
+
+#[derive(Debug, Clone)]
+pub struct OpcionesSobre {
+    pub leer_primero: usize,
+    pub codigo: usize,
+    pub decisiones: usize,
+    pub habilidades: usize,
+    /// Notas que ya se leyeron en esta charla y no hace falta repetir.
+    pub ya_leidas: HashSet<String>,
+    pub proyecto_actual: Option<String>,
+}
+
+impl Default for OpcionesSobre {
+    fn default() -> Self {
+        Self {
+            leer_primero: 4,
+            codigo: 5,
+            decisiones: 3,
+            habilidades: 2,
+            ya_leidas: HashSet::new(),
+            proyecto_actual: None,
+        }
+    }
+}
+
+pub struct Sobre<'a, A: Almacen + ?Sized> {
+    pub almacen: &'a A,
+    pub ahora: i64,
+}
+
+impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
+    pub fn ejecutar(&self, tema: &str, op: &OpcionesSobre) -> Resultado<InformeSobre> {
+        // Las palabras que están en casi todas las notas pesan poco.
+        let c = crate::reglas::consulta_ponderada(self.almacen, tema);
+        let mut inf = InformeSobre { tema: tema.to_string(), ..Default::default() };
+        if c.vacia() {
+            return Ok(inf);
+        }
+        let notas = self.rankear_notas(&c, op)?;
+        let mejor_cob = notas.first().map(|n| n.0.cobertura).unwrap_or(0.0);
+
+        let mut citado: Vec<String> = Vec::new();
+        for (enc, nota) in notas.into_iter().take(op.leer_primero) {
+            let desfase = 0;
+            for d in busqueda::decisiones(&nota.ruta, &nota.cuerpo, &c, desfase) {
+                if inf.decisiones.len() < op.decisiones {
+                    inf.decisiones.push(d);
+                }
+            }
+            for r in busqueda::codigo_citado(&nota.cuerpo) {
+                if citado.len() < 4 && !citado.contains(&r) {
+                    citado.push(r);
+                }
+            }
+            inf.leer_primero.push(enc);
+        }
+        inf.codigo_citado = citado;
+
+        let buscador = BuscarCodigo { almacen: self.almacen };
+        inf.codigo_reusable = buscador
+            .con_consulta(&c, &FiltroCodigo::default(), op.proyecto_actual.as_deref(), op.codigo)?
+            .into_iter()
+            .filter(|s| s.cobertura >= 0.5 || c.grupos == 1)
+            .collect();
+
+        let mut habs: Vec<HabilidadEncontrada> = self
+            .almacen
+            .buscar_habilidades(&c, 10)?
+            .into_iter()
+            .filter_map(|h| {
+                let cob = texto::cobertura(&c, &h.indexado);
+                (cob >= 0.5).then(|| HabilidadEncontrada::desde(&h.item, puntaje(h.bm25, cob, 1.0, 0.0, None)))
+            })
+            .collect();
+        habs.sort_by(|a, b| b.puntaje.total_cmp(&a.puntaje));
+        habs.truncate(op.habilidades);
+        inf.habilidades = habs;
+
+        let hay = !inf.leer_primero.is_empty() || !inf.codigo_reusable.is_empty();
+        let mejor = mejor_cob.max(inf.codigo_reusable.first().map(|s| s.cobertura).unwrap_or(0.0));
+        inf.relevancia = busqueda::relevancia(mejor, c.masa(), hay);
+        inf.masa = c.masa();
+        inf.pesos = c.originales().iter().enumerate().map(|(g, r)| (r.to_string(), (c.peso(g) * 100.0).round() / 100.0)).collect();
+        Ok(inf)
+    }
+
+    /// Notas ordenadas, con los índices reemplazados por las notas que nombran
+    /// y la nota que se suele leer junto con la primera.
+    fn rankear_notas(&self, c: &ConsultaExpandida, op: &OpcionesSobre) -> Resultado<Vec<(NotaEncontrada, Nota)>> {
+        let candidatos = self.almacen.buscar_notas(c, 40)?;
+        let mut por_ruta: HashMap<String, (NotaEncontrada, Nota)> = HashMap::new();
+
+        for cand in candidatos {
+            let nota = cand.item;
+            let cob = texto::cobertura(c, &cand.indexado);
+            let mismo = match (&op.proyecto_actual, &nota.proyecto) {
+                (Some(a), Some(b)) => Some(a == b),
+                _ => None,
+            };
+            let p = puntaje(cand.bm25, cob, nota.tipo.peso(), 0.0, mismo);
+
+            if nota.tipo == TipoNota::Indice {
+                // El índice no se muestra: se muestran las notas que nombra en las líneas que coinciden.
+                for (linea, destino) in lineas_de_indice(&nota.cuerpo) {
+                    if texto::cobertura(c, &texto::indexable(linea)) <= 0.0 {
+                        continue;
+                    }
+                    let ruta_destino = format!("{}/{}.md", nota.carpeta(), destino);
+                    if let Some(n) = self.almacen.nota(&ruta_destino)? {
+                        let cob_n = texto::cobertura(c, &texto::indexable(&format!("{} {} {}", linea, n.descripcion, n.cuerpo)));
+                        let enc = encontrada(&n, p * 0.9, cob_n.max(cob), vec![Motivo::Indice(clave_de_ruta(&nota.ruta))], c);
+                        sumar(&mut por_ruta, enc, n);
+                    }
+                }
+                continue;
+            }
+            let mut motivos = vec![Motivo::Palabras(cob)];
+            if mismo == Some(true) {
+                motivos.push(Motivo::ProyectoActual);
+            }
+            let enc = encontrada(&nota, p, cob, motivos, c);
+            sumar(&mut por_ruta, enc, nota);
+        }
+
+        let mut lista: Vec<(NotaEncontrada, Nota)> = por_ruta
+            .into_values()
+            .filter(|(e, _)| !op.ya_leidas.contains(&e.ruta))
+            .collect();
+        lista.sort_by(|a, b| b.0.puntaje.total_cmp(&a.0.puntaje));
+
+        // Aprendido: la nota que más se lee junto con la primera, si no está ya.
+        if let Some((primera, _)) = lista.first() {
+            let base = primera.puntaje;
+            let ruta_primera = primera.ruta.clone();
+            let presentes: HashSet<String> = lista.iter().take(op.leer_primero).map(|(e, _)| e.ruta.clone()).collect();
+            for (vecina, peso) in self.almacen.vecinos(&ruta_primera, self.ahora, 10)? {
+                if !vecina.ends_with(".md") || presentes.contains(&vecina) || op.ya_leidas.contains(&vecina) || peso < 0.5 {
+                    continue;
+                }
+                if let Some(n) = self.almacen.nota(&vecina)? {
+                    let p = base * 0.15 * (1.0 + peso.min(3.0));
+                    let enc = encontrada(&n, p, 0.0, vec![Motivo::Aprendido(clave_de_ruta(&ruta_primera))], c);
+                    let pos = op.leer_primero.saturating_sub(1).min(lista.len());
+                    lista.retain(|(e, _)| e.ruta != n.ruta);
+                    lista.insert(pos.min(lista.len()), (enc, n));
+                }
+                break;
+            }
+        }
+        Ok(lista)
+    }
+}
+
+fn encontrada(n: &Nota, puntaje: f64, cobertura: f64, motivos: Vec<Motivo>, c: &ConsultaExpandida) -> NotaEncontrada {
+    let tramo = busqueda::mejor_tramo(&n.cuerpo, c, 0);
+    NotaEncontrada {
+        ruta: n.ruta.clone(),
+        nombre: n.nombre.clone(),
+        descripcion: n.descripcion.clone(),
+        tipo: n.tipo,
+        proyecto: n.proyecto.clone(),
+        puntaje,
+        cobertura,
+        motivos,
+        tramo: tramo.as_ref().map(|t| (t.0, t.1)),
+        cita: tramo.map(|t| t.2),
+    }
+}
+
+/// Si la misma nota llega por dos caminos, suma lo mejor de ambos.
+fn sumar(mapa: &mut HashMap<String, (NotaEncontrada, Nota)>, enc: NotaEncontrada, nota: Nota) {
+    match mapa.get_mut(&enc.ruta) {
+        Some((ya, _)) => {
+            ya.puntaje = ya.puntaje.max(enc.puntaje) + ya.puntaje.min(enc.puntaje) * 0.25;
+            ya.cobertura = ya.cobertura.max(enc.cobertura);
+            for m in enc.motivos {
+                if !ya.motivos.iter().any(|x| x.letra() == m.letra()) {
+                    ya.motivos.push(m);
+                }
+            }
+        }
+        None => {
+            mapa.insert(enc.ruta.clone(), (enc, nota));
+        }
+    }
+}
+
+/// Líneas de un MEMORY.md con el destino de su enlace: `- [T](archivo.md) — gancho`.
+pub fn lineas_de_indice(cuerpo: &str) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    for l in cuerpo.lines() {
+        let Some(i) = l.find("](") else { continue };
+        let resto = &l[i + 2..];
+        let Some(f) = resto.find(')') else { continue };
+        let destino = &resto[..f];
+        if destino.ends_with(".md") && !destino.contains("://") {
+            out.push((l, clave_de_ruta(destino)));
+        }
+    }
+    out
+}

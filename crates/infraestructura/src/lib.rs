@@ -1,0 +1,22 @@
+//! Adaptadores de BrainHUD: configuración, disco, extractores de código y SQLite.
+
+pub mod config;
+pub mod extractores;
+pub mod fuente;
+pub mod git;
+pub mod permiso;
+pub mod sqlite;
+
+use brainhud_dominio::puertos::Reloj;
+
+/// Reloj del sistema.
+pub struct RelojSistema;
+
+impl Reloj for RelojSistema {
+    fn ahora(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+}

@@ -1,0 +1,11 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+/datos-prueba
+/bin/brainhud.exe
+/bin/brainhud
+/bin/.compilando
+/bin/compilar.log
+bin/*.viejo
+bin/*.hud

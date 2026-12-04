@@ -1,0 +1,11 @@
+[package]
+name = "brainhud-aplicacion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+brainhud-dominio = { path = "../dominio" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
