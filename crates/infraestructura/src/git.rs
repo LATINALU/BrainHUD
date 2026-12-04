@@ -24,9 +24,14 @@ pub fn estado(carpeta: &Path) -> Option<EstadoGit> {
     if !carpeta.join(".git").exists() {
         return None;
     }
-    let status = git(carpeta, &["status", "--porcelain=v2", "--branch", "--untracked-files=normal"])?;
-    let e = EstadoGit::desde_porcelana(&status);
-    Some(match git(carpeta, &["log", "-1", "--format=%h%x1f%ct%x1f%s"]) {
+    // Los dos a la vez: en Windows cada `git` tarda ~80 ms y esto corre en el hook de inicio.
+    let (status, log) = std::thread::scope(|s| {
+        let log = s.spawn(|| git(carpeta, &["log", "-1", "--format=%h%x1f%ct%x1f%s"]));
+        let status = git(carpeta, &["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]);
+        (status, log.join().ok().flatten())
+    });
+    let e = EstadoGit::desde_porcelana(&status?);
+    Some(match log {
         Some(log) => e.con_ultimo(&log),
         None => e,
     })

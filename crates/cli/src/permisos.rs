@@ -23,9 +23,9 @@ pub fn conceder(app: &App, carpetas: Vec<String>, memorias: Vec<String>) -> anyh
     c.permiso = Some(Permiso { concedido: true, cuando: app.ahora(), memorias: memorias.clone() });
     c.guardar(&app.datos)?;
     // Indexar ya, en segundo plano.
-    App::abrir()?.indexar_en_fondo_si_viejo(0);
+    App::abrir()?.indexar_y_analizar_en_fondo();
     Ok(format!(
-        "Permiso concedido. BrainHUD va a crear tu cerebro con {} carpeta(s) de proyectos y la memoria de: {}. El primer indexado corre en segundo plano (unos minutos).",
+        "Permiso concedido. BrainHUD va a crear tu cerebro con {} carpeta(s) de proyectos y la memoria de: {}. Ahora indexa y analiza cada proyecto en segundo plano (unos minutos): de cada uno queda una memoria (de qué trata, arquitectura, archivos centrales, cómo probarlo).",
         c.raices_proyectos.len(),
         if memorias.is_empty() { "ningún agente (solo la de BrainHUD)".into() } else { memorias.join(", ") }
     ))

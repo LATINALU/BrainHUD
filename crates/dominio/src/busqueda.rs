@@ -135,6 +135,120 @@ impl HabilidadEncontrada {
 
 const TRAMO_MAX: usize = 40;
 
+/// Cuánto de la consulta cubre la mejor SECCIÓN de una nota (por encabezados markdown). Un documento
+/// largo contiene cada palabra suelta en algún lado; que estén juntas en una parte dice que trata el tema.
+pub fn cobertura_seccion(cuerpo: &str, consulta: &ConsultaExpandida) -> f64 {
+    // Ventanas de 6 líneas con texto (paso 3), sin cruzar encabezados: una sección puede ser una
+    // tabla larguísima que contiene cada palabra en alguna fila.
+    // Rápido: cada línea se pasa a raíces UNA vez y se guarda qué términos de la consulta cubre (bits);
+    // una ventana es el OR de sus líneas. Antes cada línea se procesaba dos veces (ventanas solapadas) y
+    // con textos armados por ventana: ~4 ms por nota, la mayor parte del hook de cada pedido.
+    const VENTANA: usize = 6;
+    let n = consulta.terminos.len();
+    if n == 0 || consulta.grupos == 0 {
+        return 0.0;
+    }
+    if n > 128 {
+        return cobertura_seccion_lenta(cuerpo, consulta);
+    }
+    let masa = consulta.masa();
+    if masa <= 0.0 {
+        return 0.0;
+    }
+    let mut memo: std::collections::HashMap<String, u128> = std::collections::HashMap::new();
+    let mut mascara_de = |linea: &str| -> u128 {
+        let mut m = 0u128;
+        for w in texto::terminos(linea) {
+            m |= *memo.entry(w).or_insert_with_key(|w| {
+                let mut b = 0u128;
+                for (k, t) in consulta.terminos.iter().enumerate() {
+                    if *w == t.raiz || (t.raiz.len() >= 4 && w.starts_with(t.raiz.as_str())) {
+                        b |= 1 << k;
+                    }
+                }
+                b
+            });
+        }
+        m
+    };
+    let valor = |m: u128| -> f64 {
+        let mut cubiertos = vec![0.0f64; consulta.grupos];
+        for (k, t) in consulta.terminos.iter().enumerate() {
+            if m & (1 << k) != 0 {
+                cubiertos[t.grupo] = cubiertos[t.grupo].max(t.peso);
+            }
+        }
+        cubiertos.iter().enumerate().map(|(g, c)| c * consulta.peso(g)).sum::<f64>() / masa
+    };
+    let mut mejor: f64 = 0.0;
+    let mut bloque: Vec<u128> = Vec::new();
+    let medir = |b: &[u128], mejor: &mut f64| {
+        if b.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        loop {
+            let fin = (i + VENTANA).min(b.len());
+            let m = b[i..fin].iter().fold(0u128, |a, x| a | x);
+            if m != 0 {
+                *mejor = mejor.max(valor(m));
+            }
+            if fin == b.len() {
+                break;
+            }
+            i += VENTANA / 2;
+        }
+    };
+    for l in cuerpo.lines() {
+        if l.trim_start().starts_with('#') {
+            medir(&bloque, &mut mejor);
+            bloque.clear();
+            if mejor >= 1.0 - 1e-9 {
+                return mejor;
+            }
+        }
+        if !l.trim().is_empty() {
+            bloque.push(mascara_de(l));
+        }
+    }
+    medir(&bloque, &mut mejor);
+    mejor
+}
+
+/// La versión directa (para consultas con más de 128 términos y para comprobar la rápida).
+fn cobertura_seccion_lenta(cuerpo: &str, consulta: &ConsultaExpandida) -> f64 {
+    // Ventanas de 6 líneas con texto (paso 3), sin cruzar encabezados: una sección puede ser una
+    // tabla larguísima que contiene cada palabra en alguna fila.
+    const VENTANA: usize = 6;
+    let mut mejor: f64 = 0.0;
+    let mut bloque: Vec<&str> = Vec::new();
+    let mut medir = |b: &[&str]| {
+        if b.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        loop {
+            let fin = (i + VENTANA).min(b.len());
+            mejor = mejor.max(texto::cobertura(consulta, &texto::indexable(&b[i..fin].join(" "))));
+            if fin == b.len() {
+                break;
+            }
+            i += VENTANA / 2;
+        }
+    };
+    for l in cuerpo.lines() {
+        if l.trim_start().starts_with('#') {
+            medir(&bloque);
+            bloque.clear();
+        }
+        if !l.trim().is_empty() {
+            bloque.push(l);
+        }
+    }
+    medir(&bloque);
+    mejor
+}
+
 /// Elige la sección de la nota que más cubre la consulta y su mejor línea.
 /// Devuelve `(desde, hasta, cita)` con líneas desde 1.
 pub fn mejor_tramo(cuerpo: &str, consulta: &ConsultaExpandida, desfase: u32) -> Option<(u32, u32, String)> {
@@ -285,8 +399,45 @@ mod pruebas {
     }
 
     #[test]
+    fn la_seccion_manda_no_el_documento() {
+        let doc = "# Pagos
+El cobro usa tarjeta.
+## Kiosko
+Pantalla de bienvenida.
+## Permisos
+Roles del staff.";
+        let c = expandir("cobro kiosko permisos");
+        assert!(texto::cobertura(&c, &texto::indexable(doc)) > 0.95, "el documento entero lo cubre todo");
+        assert!(cobertura_seccion(doc, &c) < 0.4, "ninguna sección trata las tres cosas");
+    }
+
+    #[test]
     fn puntaje_premia_cobertura() {
         assert!(puntaje(5.0, 1.0, 1.0, 0.0, None) > puntaje(5.0, 0.5, 1.0, 0.0, None));
         assert!(puntaje(5.0, 1.0, 1.0, 1.0, None) > puntaje(5.0, 1.0, 1.0, 0.0, None));
+    }
+
+    #[test]
+    fn cobertura_seccion_rapida_igual_a_la_directa() {
+        let cuerpo = "# Gym
+El login usa Supabase auth.
+Pantallas de rutinas.
+
+## Otra
+superseries y rutinas
+guardar partida
+linea
+linea
+linea
+linea
+login al final
+# Fin
+supabase";
+        for q in ["login supabase", "guardar rutinas", "superseries login", "nada que ver", "save game", "supa"] {
+            let c = texto::expandir(q);
+            let a = cobertura_seccion(cuerpo, &c);
+            let b = cobertura_seccion_lenta(cuerpo, &c);
+            assert!((a - b).abs() < 1e-12, "{q}: {a} vs {b}");
+        }
     }
 }

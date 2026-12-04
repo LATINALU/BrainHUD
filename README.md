@@ -21,6 +21,9 @@ brainhud instalar         # lista tus agentes; `brainhud instalar --todos` los c
 brainhud hud              # el cerebro en vivo en el navegador
 ```
 
+El HUD se abre solo al iniciar cualquier editor de IA conectado (Claude, Windsurf, Devin, NodeCode, OpenCode, Codex…),
+sin abrir otra pestaña si ya hay una. Se apaga con `brainhud abrir-hud off` o con la casilla «Opciones» del HUD.
+
 ### Agentes
 
 | Agente | Qué escribe `brainhud instalar <id>` | Instrucciones globales |
@@ -45,6 +48,13 @@ primera vez y, si el archivo tiene comentarios (JSONC), no lo toca y te muestra 
 las instrucciones va entre marcas `<!-- brainhud -->`; `brainhud instalar --quitar` lo deshace. El binario se copia a
 `~/.brainhud/bin` para que las configuraciones no dependan de dónde esté el repositorio. **Devin en la nube** no puede
 lanzar un programa de tu PC: usa Devin Local.
+
+**Hooks en los agentes que los tienen** (Codex, Gemini CLI, Antigravity, Cursor, Devin Local, Copilot CLI):
+`brainhud instalar` también registra sus hooks, como en Claude Code: al empezar la sesión, en cada pedido (contexto
+automático), al editar un archivo (quién lo usa, qué pruebas correr, guardián de arquitectura) y al terminar. Archivos:
+`~/.codex/hooks.json` (confíalos con `/hooks`), `hooks` en `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`,
+`~/.cursor/hooks.json`, `hooks` en la `config.json` de Devin y `~/.copilot/hooks/brainhud.json`. Cursor y Copilot no
+dejan agregar contexto al pedido desde un hook: ahí solo se anota la actividad y el contexto va por MCP.
 
 Claude Code es el único que hoy recibe además el contexto automático por hooks (al iniciar sesión, en cada pedido y al
 editar). Los demás usan las herramientas MCP y las instrucciones; Codex, Gemini, Antigravity, Cursor, Devin y Copilot ya
@@ -304,9 +314,15 @@ nadie, la aplicación no depende de adaptadores ni de la UI, la infraestructura 
   "capas": [{"nombre": "dominio", "carpetas": ["dominio"]}, {"nombre": "io", "carpetas": ["src/io/**"]}],
   "prohibido": [{"desde": "dominio", "hacia": ["io"], "por": "el dominio es puro"}],
   "textos": [{"en": "dominio", "texto": "package:supabase", "por": "nada de Supabase en el dominio"}],
-  "ignorar": ["**/test/**", "lib/src/infrastructure/config/**"]
+  "ignorar": ["**/test/**", "**/generated/**"],
+  "raiz_composicion": ["lib/src/infrastructure/config/*_di.dart"]
 }
 ```
+
+`raiz_composicion` es el lugar que arma la aplicación registrando piezas de todas las capas (inyección de
+dependencias): ahí mezclar capas es su trabajo y no se revisa. El guardián nunca lo decide solo: si un archivo con
+violaciones parece uno (por el nombre, `*_di.*`, `injection.*`, `container.*`…, o porque registra varias piezas en un
+contenedor), la auditoría lo señala y `--proponer` lo incluye para que tú decidas.
 
 Cuenta como dependencia un import cuya ruta nombra la carpeta de una capa prohibida, o usar en código (no en
 comentarios ni textos) un **tipo** que solo esa capa define. Al editar, el hook avisa únicamente de lo que la edición
@@ -314,10 +330,24 @@ agregó: una violación vieja no se repite en cada cambio.
 
 ## Lo que sigue
 
-- Hooks para los agentes que ya los tienen (Codex, Gemini CLI, Antigravity, Cursor, Devin, Copilot): el contexto
-  automático y los avisos al editar, como en Claude Code.
 - Usos del grafo de referencias desde el árbol (sin comentarios ni textos), para un `impacto` aún más preciso.
 
 ## Licencia
 
 MIT. Autor: TheosKEK.
+
+## Explicaciones en 3D (anatomy)
+
+Pide a tu editor de IA que te explique algo en 3D («explícame en 3D cómo funciona el limitador de tokens»): BrainHUD
+le indica usar la skill `anatomy`, que arma un modelo isométrico interactivo (piezas que se mueven, se pulsan y
+giran), y **el HUD lo abre solo** en la ventana HOLO 3D sobre el cerebro cuando la página está escrita. El botón
+**Holo 3D** (o la tecla H) la abre a mano con todos los modelos y un campo para pedir uno nuevo. Cuentan los que un
+agente escribe o arma con su `build.mjs` y los de `~/.brainhud/figuras/`. Cada modelo corre aislado: sin red y sin
+acceso al HUD.
+
+## Skills de terceros incluidas
+
+El plugin trae, además de las suyas, las skills de [100x-engineer-skill](https://github.com/DeadInternetStudios/100x-engineer-skill)
+(`100x`, `100x-mockup`, `100x-judge`, `100x-grind`… y `prove-it`) y la de [anatomy](https://github.com/wheresryan22/anatomy)
+(MIT las dos, ver [THIRD_PARTY.md](THIRD_PARTY.md)). Viven en el
+cerebelo del HUD junto a las propias. Necesitan su CLI `100x` (Node 22+), que se instala aparte desde ese repositorio.

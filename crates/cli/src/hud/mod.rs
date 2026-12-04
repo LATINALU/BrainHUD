@@ -98,6 +98,11 @@ fn ruta_ficha(datos: &Path) -> PathBuf {
 
 /// Si ya hay un HUD corriendo, su URL.
 fn hud_vivo(datos: &Path) -> Option<String> {
+    hud_vivo_con_pestanas(datos).map(|(u, _)| u)
+}
+
+/// La URL del HUD que corre y cuántas pestañas tiene abiertas.
+fn hud_vivo_con_pestanas(datos: &Path) -> Option<(String, usize)> {
     let f: Ficha = serde_json::from_slice(&std::fs::read(ruta_ficha(datos)).ok()?).ok()?;
     let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, f.puerto).into(), Duration::from_millis(400)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
@@ -109,7 +114,60 @@ fn hud_vivo(datos: &Path) -> Option<String> {
     s.write_all(p.as_bytes()).ok()?;
     let mut r = String::new();
     s.read_to_string(&mut r).ok()?;
-    (r.starts_with("HTTP/1.1 200") && r.contains("brainhud")).then(|| url(f.puerto, &f.clave))
+    if !(r.starts_with("HTTP/1.1 200") && r.contains("brainhud")) {
+        return None;
+    }
+    // El cuerpo JSON empieza en la primera llave (las cabeceras no tienen ninguna).
+    let cuerpo = r.find('{').map(|i| &r[i..]).unwrap_or("");
+    let pestanas = serde_json::from_str::<serde_json::Value>(cuerpo).ok().and_then(|v| v.get("pestanas")?.as_u64()).unwrap_or(0) as usize;
+    Some((url(f.puerto, &f.clave), pestanas))
+}
+
+/// Al abrir un editor de IA: si la opción `abrir_hud` está prendida, deja el HUD corriendo y abierto en
+/// una pestaña, sin abrir otra si ya hay una (ni varias si arrancan varios agentes a la vez).
+pub fn abrir_automatico(app: &App) -> Result<()> {
+    if !app.config.abrir_hud {
+        return Ok(());
+    }
+    // Varios arranques juntos (Devin lanza tres servidores): uno solo abre, el resto espera.
+    // La hora va DENTRO de la marca: en Windows escribir 0 bytes no cambia la fecha del archivo, y la marca
+    // vieja dejaba pasar a todos (dos HUD a la vez; el que quedaba sin pestaña se apagaba y borraba la ficha).
+    let marca = app.datos.join("hud_abriendo");
+    let ahora = app.ahora();
+    let reciente = std::fs::read_to_string(&marca).ok().and_then(|t| t.trim().parse::<i64>().ok()).is_some_and(|t| (0..20).contains(&(ahora - t)));
+    if reciente {
+        return Ok(());
+    }
+    let _ = std::fs::write(&marca, ahora.to_string());
+    match hud_vivo_con_pestanas(&app.datos) {
+        Some((_, n)) if n > 0 => Ok(()),
+        Some((u, _)) => {
+            abrir_navegador(&u);
+            Ok(())
+        }
+        None => en_fondo(&app.datos, None, true),
+    }
+}
+
+/// Lanza `brainhud hud --auto` aparte, sin esperar (para hooks y servidores MCP que no deben demorarse).
+pub fn abrir_automatico_en_fondo(app: &App) {
+    if !app.config.abrir_hud {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["hud", "--auto"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let _ = cmd.spawn();
 }
 
 fn url(puerto: u16, clave: &str) -> String {
@@ -214,7 +272,11 @@ pub fn servir(app: App, puerto: Option<u16>, navegador: bool, quedarse: bool, fo
             std::thread::sleep(Duration::from_secs(20));
             let quieto = e.ultima.lock().unwrap().elapsed();
             if e.pestanas.load(Ordering::SeqCst) == 0 && quieto > APAGAR_SIN_PESTANAS {
-                let _ = std::fs::remove_file(&f);
+                // La ficha se borra solo si es la de este HUD (otro pudo escribir la suya después).
+                let mia = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Ficha>(&b).ok()).is_some_and(|x| x.pid == std::process::id());
+                if mia {
+                    let _ = std::fs::remove_file(&f);
+                }
                 std::process::exit(0);
             }
         });
@@ -262,6 +324,23 @@ fn atender(e: &Estado, mut s: TcpStream) -> std::io::Result<()> {
         ("GET", "/cerebro3d.js") => http::responder(&mut s, 200, "text/javascript; charset=utf-8", CEREBRO3D_JS.as_bytes(), &[]),
         ("GET", "/app.css") => http::responder(&mut s, 200, "text/css; charset=utf-8", APP_CSS.as_bytes(), &[]),
         ("GET", "/icono.svg") => http::responder(&mut s, 200, "image/svg+xml", ICONO.as_bytes(), &[]),
+        ("GET", "/figura") => {
+            if !autorizado {
+                return http::error(&mut s, 401, "falta la clave");
+            }
+            // Solo se sirve un archivo que esté en la lista de figuras (nunca una ruta cualquiera).
+            let pedida = p.param("ruta").unwrap_or("");
+            // Sin el candado de la app: una figura no toca la base y la página pide cosas pesadas a la vez.
+            let datos = brainhud_infraestructura::config::carpeta_datos();
+            let lista = crate::figuras::listar(&datos, App::skills_propias().as_deref());
+            let Some(f) = lista.iter().find(|f| f.ruta == pedida) else {
+                return http::error(&mut s, 404, "no es una figura conocida");
+            };
+            match std::fs::read(&f.ruta) {
+                Ok(b) if b.len() as u64 <= crate::figuras::TOPE => http::figura(&mut s, &b),
+                _ => http::error(&mut s, 404, "no pude leer la figura"),
+            }
+        }
         (_, r) if r.starts_with("/api/") => {
             if !autorizado {
                 return http::error(&mut s, 401, "falta la clave: abrí el HUD con `brainhud hud`");
@@ -275,7 +354,17 @@ fn atender(e: &Estado, mut s: TcpStream) -> std::io::Result<()> {
                 return http::error(&mut s, 405, "método no permitido");
             }
             if r == "/api/eventos" {
+                // Chrome deja 6 conexiones por servidor entre todas las pestañas: si ya hay 2 flujos en vivo
+                // (las pestañas nuevas comparten uno solo), un 204 hace que EventSource no reintente y no se
+                // queden las conexiones que necesita la página.
+                if e.pestanas.load(Ordering::SeqCst) >= 2 {
+                    return http::responder(&mut s, 204, "text/plain", b"", &[]);
+                }
                 return eventos(e, s);
+            }
+            if r == "/api/figuras" {
+                let lista = crate::figuras::listar(&brainhud_infraestructura::config::carpeta_datos(), App::skills_propias().as_deref());
+                return http::json(&mut s, 200, &lista);
             }
             let r = r.to_string();
             let respuesta = {
@@ -303,7 +392,19 @@ fn requerido<'a>(p: &'a Pedido, k: &str) -> Result<&'a str> {
 fn api(e: &Estado, app: &App, p: &Pedido, ruta: &str) -> Result<Option<serde_json::Value>> {
     let ahora = app.ahora();
     let v = match (p.metodo.as_str(), ruta) {
-        ("GET", "/api/vivo") => json!({"brainhud": env!("CARGO_PKG_VERSION")}),
+        ("GET", "/api/vivo") => json!({"brainhud": env!("CARGO_PKG_VERSION"), "pestanas": e.pestanas.load(Ordering::SeqCst)}),
+        ("GET", "/api/abrir_hud") => json!({"abrir_hud": brainhud_infraestructura::config::Config::cargar(&app.datos).abrir_hud}),
+        ("POST", "/api/abrir_hud") => {
+            #[derive(Deserialize)]
+            struct Opcion {
+                abrir_hud: bool,
+            }
+            let o: Opcion = serde_json::from_slice(&p.cuerpo).context("opción inválida")?;
+            let mut c = brainhud_infraestructura::config::Config::cargar(&app.datos);
+            c.abrir_hud = o.abrir_hud;
+            c.guardar(&app.datos)?;
+            json!({"abrir_hud": c.abrir_hud})
+        }
         ("GET", "/api/estado") => {
             let est = app.almacen.estadisticas().map_err(d)?;
             json!({
@@ -398,6 +499,7 @@ fn api(e: &Estado, app: &App, p: &Pedido, ruta: &str) -> Result<Option<serde_jso
             let t = if e.revocar { crate::permisos::revocar(app)? } else { crate::permisos::conceder(app, e.carpetas, e.memorias)? };
             json!({"mensaje": t})
         }
+        ("GET", "/api/agentes") => sesion::agentes(app, &e.proyectos(app))?,
         ("GET", "/api/sesion") => sesion::sesion(app, &e.proyectos(app), p.param("id"))?,
         ("GET", "/api/toques") => {
             let proyectos = e.proyectos(app);

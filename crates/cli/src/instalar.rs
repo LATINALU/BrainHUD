@@ -53,15 +53,16 @@ pub const AGENTES: &[Agente] = &[
     Agente { id: "antigravity", nombre: "Google Antigravity", detectar: &[".gemini/config", ".gemini/antigravity"], config: &[".gemini/config/mcp_config.json", ".gemini/antigravity/mcp_config.json"], formato: Formato::McpServers, instrucciones: &[".gemini/GEMINI.md"], nota: "" },
     Agente { id: "cursor", nombre: "Cursor (Grok Build)", detectar: &[".cursor"], config: &[".cursor/mcp.json"], formato: Formato::McpServers, instrucciones: &[],
         nota: "Cursor guarda las reglas globales en su configuración: en cada proyecto lee AGENTS.md." },
-    Agente { id: "devin", nombre: "Devin Local / Windsurf", detectar: &["%APPDATA%/devin", ".config/devin", ".devin", ".codeium/windsurf"], config: &["%APPDATA%/devin/mcp_config.json", ".config/devin/mcp_config.json", ".codeium/windsurf/mcp_config.json"], formato: Formato::McpServers, instrucciones: &[".devin/global_rules.md"],
+    Agente { id: "devin", nombre: "Devin Local / Desktop", detectar: &["%APPDATA%/devin", ".config/devin", ".devin"], config: &["%APPDATA%/devin/mcp_config.json", ".config/devin/mcp_config.json"], formato: Formato::McpServers, instrucciones: &[".devin/global_rules.md"],
         nota: "Devin en la nube no puede lanzar un programa de esta PC: solo Devin Local (Desktop/CLI)." },
+    Agente { id: "windsurf", nombre: "Windsurf", detectar: &[".codeium/windsurf"], config: &[".codeium/windsurf/mcp_config.json"], formato: Formato::McpServers, instrucciones: &[".codeium/windsurf/memories/global_rules.md"], nota: "" },
     Agente { id: "copilot", nombre: "GitHub Copilot (VS Code)", detectar: &[".copilot"], config: &[".copilot/mcp-config.json"], formato: Formato::Copilot, instrucciones: &[], nota: "En cada proyecto lee .github/copilot-instructions.md y AGENTS.md." },
     Agente { id: "cline", nombre: "Cline", detectar: &[".cline", "%APPDATA%/Code/User/globalStorage/saoudrizwan.claude-dev"], config: &["%APPDATA%/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json", ".cline/data/settings/cline_mcp_settings.json"], formato: Formato::McpServers, instrucciones: &["Documents/Cline/Rules/brainhud.md"], nota: "" },
     Agente { id: "roo", nombre: "Roo Code", detectar: &["%APPDATA%/Code/User/globalStorage/rooveterinaryinc.roo-cline", ".roo"], config: &["%APPDATA%/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"], formato: Formato::McpServers, instrucciones: &[".roo/rules/brainhud.md"], nota: "" },
     Agente { id: "opencode", nombre: "OpenCode", detectar: &[".config/opencode"], config: &[".config/opencode/opencode.json", ".config/opencode/opencode.jsonc"], formato: Formato::McpLocal, instrucciones: &[".config/opencode/AGENTS.md"], nota: "" },
     Agente { id: "kilo", nombre: "Kilo Code", detectar: &[".config/kilo"], config: &[".config/kilo/kilo.json", ".config/kilo/kilo.jsonc"], formato: Formato::McpLocal, instrucciones: &[".config/kilo/AGENTS.md"], nota: "" },
-    Agente { id: "nodecode", nombre: "NodeCode", detectar: &[".nodecode"], config: &[".nodecode/config.jsonc"], formato: Formato::McpServidores, instrucciones: &[],
-        nota: "NodeCode le pasa al modelo las instrucciones que manda el servidor MCP al conectarse: no hace falta un archivo aparte. En NodeCode: `/mcp` para verlo." },
+    Agente { id: "nodecode", nombre: "NodeCode", detectar: &[".nodecode"], config: &[".nodecode/config.jsonc"], formato: Formato::McpServidores, instrucciones: &[".nodecode/AGENTS.md"],
+        nota: "NodeCode no tiene comandos en markdown: lee ~/.nodecode/AGENTS.md en cada sesión (ahí queda cómo guardar el contexto). En NodeCode: `/mcp` para ver el servidor." },
     Agente { id: "zed", nombre: "Zed", detectar: &["%APPDATA%/Zed", ".config/zed"], config: &["%APPDATA%/Zed/settings.json", ".config/zed/settings.json"], formato: Formato::Zed, instrucciones: &["%APPDATA%/Zed/AGENTS.md", ".config/zed/AGENTS.md"], nota: "" },
     Agente { id: "continue", nombre: "Continue", detectar: &[".continue"], config: &[".continue/config.yaml"], formato: Formato::SoloMostrar, instrucciones: &[],
         nota: "Agrega en ~/.continue/config.yaml:\n  mcpServers:\n    - name: brainhud\n      type: stdio\n      command: <BINARIO>\n      args: [\"mcp\"]" },
@@ -81,6 +82,12 @@ proyectos. Úsalo así:
 - Antes de cambiar una firma: `impacto`. Tras un cambio: `pruebas` (solo las que tocan lo cambiado).
 - Al cerrar una decisión, una preferencia o regla del usuario («no hagas X»), o algo reutilizable: `recordar`
   (tipo `feedback` para reglas). Así lo sabrán los demás agentes.
+- Cuando el usuario pida «guarda el contexto en BrainHUD» (o `/brainhud-memoria`), o al cerrar un trabajo grande:
+  escribe el contexto del proyecto en markdown (propósito, estado, arquitectura y decisiones, reglas del usuario,
+  cómo probar, pendientes, archivos clave) y guárdalo con la herramienta `anexar_contexto`, o en la terminal con
+  `brainhud anexar <archivo.md> --agente <tu-nombre>`.
+- Si el usuario pide que le expliques algo en 3D: hazlo con la skill anatomy (un modelo isométrico interactivo en HTML)
+  y guárdalo en su proyecto o en ~/.brainhud/figuras/; el HUD de BrainHUD lo abre solo.
 - Si lo anotado por el usuario choca con tu costumbre o con una skill, manda lo anotado.
 - Si `permiso` dice que no se concedió, pregúntale si quiere crear su cerebro y llama a `conceder_permiso` solo con lo
   que acepte.";
@@ -262,11 +269,100 @@ fn instrucciones(archivo: &Path, quitar: bool) -> anyhow::Result<String> {
     Ok(if quitar { "quitadas".into() } else { "escritas".into() })
 }
 
+/// Cómo se escribe el comando `/brainhud-memoria` en cada editor.
+#[derive(Clone, Copy)]
+enum Comando {
+    /// Markdown con `description` en el frontmatter (Windsurf/Devin workflows, OpenCode, Kilo).
+    Md,
+    /// Markdown sin frontmatter (Cline workflows).
+    MdSolo,
+    /// TOML con `description` y `prompt` (Gemini CLI).
+    Toml,
+    /// Skill: `<carpeta>/SKILL.md` con `name` y `description` (Codex, Cursor).
+    Skill,
+}
+
+/// Dónde va el comando `/brainhud-memoria` de cada agente (verificado en sus docs, diciembre de 2026).
+fn comandos_de(id: &str) -> &'static [(&'static str, Comando)] {
+    match id {
+        "windsurf" | "devin" => &[(".codeium/windsurf/global_workflows/brainhud-memoria.md", Comando::Md)],
+        "opencode" => &[(".config/opencode/commands/brainhud-memoria.md", Comando::Md)],
+        "kilo" => &[(".config/kilo/commands/brainhud-memoria.md", Comando::Md)],
+        "gemini" => &[(".gemini/commands/brainhud-memoria.toml", Comando::Toml)],
+        "codex" => &[(".codex/skills/brainhud-memoria/SKILL.md", Comando::Skill)],
+        "cursor" => &[(".cursor/skills/brainhud-memoria/SKILL.md", Comando::Skill)],
+        "cline" => &[("Documents/Cline/Workflows/brainhud-memoria.md", Comando::MdSolo)],
+        _ => &[],
+    }
+}
+
+const DESCRIPCION_COMANDO: &str = "Guarda en BrainHUD (la memoria de todos tus editores de IA) el contexto de este proyecto";
+
+fn contenido_comando(c: Comando, prompt: &str) -> String {
+    match c {
+        Comando::Md => format!("---
+description: {DESCRIPCION_COMANDO}
+---
+
+{prompt}
+"),
+        Comando::MdSolo => format!("# brainhud-memoria
+
+{DESCRIPCION_COMANDO}.
+
+{prompt}
+"),
+        Comando::Toml => format!("description = \"{DESCRIPCION_COMANDO}\"
+prompt = '''
+{prompt}
+'''
+"),
+        Comando::Skill => format!(
+            "---
+name: brainhud-memoria
+description: {DESCRIPCION_COMANDO}. Úsala cuando el usuario pida guardar el contexto en BrainHUD.
+disable-model-invocation: true
+---
+
+{prompt}
+"
+        ),
+    }
+}
+
+/// Escribe (o quita) el comando `/brainhud-memoria` de un agente. Solo borra lo que es de BrainHUD.
+fn comandos(id: &str, casa: &Path, bin: &str, quitar: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for (rel, c) in comandos_de(id) {
+        let Some(f) = resolver(casa, rel) else { continue };
+        if quitar {
+            if fs::read_to_string(&f).is_ok_and(|t| t.contains("anexar")) {
+                let _ = fs::remove_file(&f);
+                if matches!(c, Comando::Skill) {
+                    let _ = f.parent().map(fs::remove_dir);
+                }
+                out.push(format!("  Comando /brainhud-memoria quitado: {}", normalizar(&f)));
+            }
+            continue;
+        }
+        // Windsurf y Devin Desktop leen la misma carpeta de workflows: que la IA use su propio nombre.
+        let quien = if matches!(id, "windsurf" | "devin") { "<windsurf o devin: el editor que seas, en minúsculas>" } else { id };
+        let texto = contenido_comando(*c, &crate::anexar::prompt_con(bin, quien));
+        let r = f.parent().map(fs::create_dir_all).transpose().and_then(|_| fs::write(&f, texto));
+        out.push(match r {
+            Ok(_) => format!("  Comando /brainhud-memoria: {}", normalizar(&f)),
+            Err(e) => format!("  ✗ Comando /brainhud-memoria: {e}"),
+        });
+    }
+    out
+}
+
 /// Lista de agentes: cuáles están en esta máquina.
 pub fn lista(casa: &Path) -> String {
     let mut out = String::from("Agentes de IA y editores que BrainHUD sabe conectar:\n");
     for a in AGENTES {
-        out.push_str(&format!("  {} {:12} {}\n", if a.detectado(casa) { "●" } else { "○" }, a.id, a.nombre));
+        let hooks = if crate::ganchos::CON_HOOKS.contains(&a.id) { "  (+ hooks)" } else { "" };
+        out.push_str(&format!("  {} {:12} {}{hooks}\n", if a.detectado(casa) { "●" } else { "○" }, a.id, a.nombre));
     }
     out.push_str("\n● = encontrado en esta máquina. Conectar: `brainhud instalar <id>` (o `--todos` los encontrados). Quitar: `--quitar`.\n");
     out
@@ -296,6 +392,15 @@ pub fn instalar(datos: &Path, casa: &Path, id: &str, quitar: bool) -> anyhow::Re
             Ok(r) => out.push_str(&format!("  Instrucciones {r}: {}\n", normalizar(&f))),
             Err(e) => out.push_str(&format!("  ✗ Instrucciones: {e}\n")),
         }
+    }
+    for l in comandos(ag.id, casa, &bin, quitar) {
+        out.push_str(&l);
+        out.push(char::from(10u8));
+    }
+    // Hooks propios del agente: contexto automático en cada pedido y registro de lo que edita.
+    if let Some(l) = crate::ganchos::instalar(ag.id, casa, &bin, quitar) {
+        out.push_str(&l);
+        out.push(char::from(10u8));
     }
     if !ag.nota.is_empty() {
         out.push_str(&format!("  Nota: {}\n", ag.nota));

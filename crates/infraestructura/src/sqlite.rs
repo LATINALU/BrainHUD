@@ -24,6 +24,16 @@ use brainhud_dominio::{ErrorDominio, Resultado};
 
 const VERSION_ESQUEMA: i64 = 4;
 
+/// Huella (FNV-1a) del texto del esquema: si cambia, la próxima apertura lo vuelve a aplicar.
+fn huella_esquema() -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in ESQUEMA.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
 const ESQUEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(clave TEXT PRIMARY KEY, valor TEXT);
 
@@ -163,6 +173,13 @@ impl AlmacenSqlite {
             con.execute_batch(ESQUEMA).map_err(err)?;
             return Ok(Self { con });
         }
+        // Lo de siempre (cada hook abre la base): esquema al día, nada que crear ni escribir. La huella del
+        // texto del esquema cubre una tabla nueva agregada sin subir la versión.
+        let huella = huella_esquema();
+        let guardada: Option<String> = con.query_row("SELECT valor FROM meta WHERE clave='huella'", [], |r| r.get(0)).ok();
+        if version == VERSION_ESQUEMA && guardada.as_deref() == Some(huella.as_str()) {
+            return Ok(Self { con });
+        }
         if version != 0 && version < VERSION_ESQUEMA {
             // Esquema viejo: se rearma el índice (se reconstruye solo); lo aprendido (toques, lazos) queda.
             con.execute_batch(
@@ -175,8 +192,8 @@ impl AlmacenSqlite {
         }
         con.execute_batch(ESQUEMA).map_err(err)?;
         con.execute(
-            "INSERT OR REPLACE INTO meta(clave, valor) VALUES('esquema', ?1)",
-            params![VERSION_ESQUEMA.to_string()],
+            "INSERT OR REPLACE INTO meta(clave, valor) VALUES('esquema', ?1), ('huella', ?2)",
+            params![VERSION_ESQUEMA.to_string(), huella],
         )
         .map_err(err)?;
         Ok(Self { con })

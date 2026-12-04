@@ -85,9 +85,9 @@ pub fn sobre(inf: &InformeSobre, compacto: bool) -> String {
         let _ = writeln!(out, "Para leer primero:");
         for n in &inf.leer_primero {
             let tramo = n.tramo.map(|(a, b)| format!(":{a}-{b}")).unwrap_or_default();
-            let _ = writeln!(out, "- {}{} — {}", n.ruta, tramo, recortar(&n.descripcion, if compacto { 140 } else { 220 }));
+            let _ = writeln!(out, "- {}{} — {}", n.ruta, tramo, recortar(&n.descripcion, if compacto { 110 } else { 220 }));
             if let Some(c) = &n.cita {
-                let _ = writeln!(out, "    «{}»", recortar(c, if compacto { 160 } else { 220 }));
+                let _ = writeln!(out, "    «{}»", recortar(c, if compacto { 110 } else { 220 }));
             }
             if !compacto {
                 let _ = writeln!(out, "    por: {}", motivos(&n.motivos));
@@ -97,7 +97,8 @@ pub fn sobre(inf: &InformeSobre, compacto: bool) -> String {
     if !inf.decisiones.is_empty() {
         let _ = writeln!(out, "Decisiones anotadas:");
         for d in &inf.decisiones {
-            let _ = writeln!(out, "- {} ({}:{})", d.texto, d.ruta.rsplit('/').next().unwrap_or(&d.ruta), d.linea);
+            let texto = if compacto { recortar(&d.texto, 130) } else { d.texto.clone() };
+            let _ = writeln!(out, "- {} ({}:{})", texto, d.ruta.rsplit('/').next().unwrap_or(&d.ruta), d.linea);
         }
     }
     if !inf.codigo_citado.is_empty() {
@@ -128,7 +129,53 @@ pub fn sobre(inf: &InformeSobre, compacto: bool) -> String {
             let _ = writeln!(out, "- {} ({}) — {}", h.nombre, h.origen, recortar(&h.descripcion, 160));
         }
     }
+    if compacto {
+        // Las carpetas largas que se repiten van una sola vez, en una leyenda (en los hooks cada token cuenta).
+        let mut carpetas: Vec<String> = inf.leer_primero.iter().filter_map(|n| n.ruta.rsplit_once('/').map(|(d, _)| format!("{d}/"))).collect();
+        for s in &inf.codigo_reusable {
+            let u = &s.ubicado;
+            let baja = u.ruta.to_lowercase();
+            if let Some(i) = baja.find(&format!("/{}/", u.proyecto.to_lowercase())) {
+                carpetas.push(u.ruta[..i + u.proyecto.len() + 2].to_string());
+            }
+        }
+        out = compactar_rutas(&out, &carpetas);
+    }
     out
+}
+
+/// Reemplaza cada carpeta (de 20+ caracteres) que aparece 2+ veces por un alias corto (`gym/`, `memoria/`) y
+/// antepone la leyenda. Las rutas siguen siendo exactas: alias + resto.
+pub fn compactar_rutas(texto: &str, carpetas: &[String]) -> String {
+    let mut unicas: Vec<&String> = Vec::new();
+    for c in carpetas {
+        if !unicas.contains(&c) && c.len() >= 20 && texto.matches(c.as_str()).count() >= 2 {
+            unicas.push(c);
+        }
+    }
+    // Las más largas primero, para que una carpeta no se coma a otra que la contiene.
+    unicas.sort_by_key(|c| std::cmp::Reverse(c.len()));
+    let mut out = texto.to_string();
+    let mut leyenda: Vec<String> = Vec::new();
+    let mut usados: Vec<String> = Vec::new();
+    for c in unicas {
+        let nombre = c.trim_end_matches('/').rsplit('/').next().unwrap_or("r").to_lowercase();
+        let base = if nombre == "memory" { "memoria".to_string() } else { nombre };
+        let mut alias = format!("{base}/");
+        let mut n = 2;
+        while usados.contains(&alias) || texto.contains(&format!(" {alias}")) {
+            alias = format!("{base}{n}/");
+            n += 1;
+        }
+        out = out.replace(c.as_str(), &alias);
+        leyenda.push(format!("{alias} = {c}"));
+        usados.push(alias);
+    }
+    if leyenda.is_empty() {
+        return out;
+    }
+    format!("(Rutas: {})
+{out}", leyenda.join(" · "))
 }
 
 pub fn proyectos(l: &[ResumenProyecto]) -> String {
@@ -326,4 +373,20 @@ pub fn indexado(i: &InformeIndexado) -> String {
         let _ = write!(out, "\n{} errores; el primero: {}", i.errores.len(), i.errores[0]);
     }
     out
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn rutas_repetidas_en_leyenda() {
+        let t = "- C:/u/.claude/projects/x/memory/a.md:1-4 — a
+- C:/u/.claude/projects/x/memory/b.md — b
+- f — C:/u/Desktop/gym/lib/x.dart:3
+";
+        let c = compactar_rutas(t, &["C:/u/.claude/projects/x/memory/".into(), "C:/u/Desktop/gym/".into()]);
+        assert!(c.starts_with("(Rutas: memoria/ = C:/u/.claude/projects/x/memory/)"), "{c}");
+        assert!(c.contains("- memoria/a.md:1-4") && c.contains("C:/u/Desktop/gym/lib/x.dart"), "la que aparece una vez queda entera: {c}");
+    }
 }

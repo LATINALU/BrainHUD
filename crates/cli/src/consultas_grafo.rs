@@ -172,10 +172,23 @@ pub fn arquitectura(app: &App, proyecto: &str, proponer: bool) -> anyhow::Result
         ));
     };
     if proponer {
+        // Lo que parece composition root va propuesto; la persona decide si lo deja.
+        let mut r = r.clone();
+        for f in &inf.parecen_raiz {
+            if !r.raiz_composicion.contains(f) {
+                r.raiz_composicion.push(f.clone());
+            }
+        }
+        let nota = if inf.parecen_raiz.is_empty() {
+            ""
+        } else {
+            "\nraiz_composicion trae los archivos que parecen registrar dependencias de todas las capas (DI): si mezclar capas \
+             ahí NO es a propósito, sácalos de la lista y mueve ese registro a la capa que corresponde.\n"
+        };
         return Ok(format!(
-            "Guarda esto en {} y ajústalo (capas, prohibido, textos, ignorar):\n{}\n",
+            "Guarda esto en {} y ajústalo (capas, prohibido, textos, ignorar, raiz_composicion):\n{}\n{nota}",
             arq::ruta_reglas(p),
-            serde_json::to_string_pretty(r)?
+            serde_json::to_string_pretty(&r)?
         ));
     }
     let mut out = format!("Arquitectura de {} (reglas: {})\n", p.nombre, r.origen);
@@ -197,6 +210,17 @@ pub fn arquitectura(app: &App, proyecto: &str, proponer: bool) -> anyhow::Result
     }
     if inf.violaciones.len() > 40 {
         let _ = writeln!(out, "… y {} más", inf.violaciones.len() - 40);
+    }
+    if !inf.parecen_raiz.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nParece composition root (registra dependencias de todas las capas): {}.\n\
+             Decide tú: si es a propósito, decláralo en raiz_composicion de {} (`brainhud arquitectura {} --proponer` lo incluye);\n\
+             si no, mueve ese registro a la capa que corresponde.",
+            inf.parecen_raiz.join(", "),
+            arq::ruta_reglas(p),
+            p.id
+        );
     }
     Ok(out)
 }

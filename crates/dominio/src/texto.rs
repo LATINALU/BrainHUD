@@ -362,6 +362,40 @@ pub fn palabras_sueltas(texto: &str) -> Vec<String> {
         .collect()
 }
 
+/// Lo que la persona escribió de verdad en un pedido. `None` si el «pedido» lo generó el sistema: el informe
+/// de un subagente, el aviso de una tarea en segundo plano o el de un límite de uso. Esos textos son largos y
+/// calzan con cualquier nota (en las métricas reales eran más de la mitad de lo entregado y nunca usado).
+/// De un texto pegado (`<pasted_content …>`) se queda el contenido; los `<system-reminder>` se quitan.
+pub fn lo_que_escribio(pedido: &str) -> Option<String> {
+    const AUTOMATICOS: &[&str] = &["<agent-message", "<task-notification", "<system-reminder", "<local-command-", "your claude.ai usage limit", "[subagent hand-back]"];
+    let t = pedido.trim_start();
+    let bajo: String = t.chars().take(40).collect::<String>().to_lowercase();
+    if AUTOMATICOS.iter().any(|a| bajo.starts_with(a)) {
+        return None;
+    }
+    let mut out = String::with_capacity(t.len());
+    let mut resto = t;
+    // Fuera los recordatorios del sistema que vienen pegados al pedido.
+    while let Some(i) = resto.find("<system-reminder") {
+        out.push_str(&resto[..i]);
+        match resto[i..].find("</system-reminder>") {
+            Some(f) => resto = &resto[i + f + "</system-reminder>".len()..],
+            None => {
+                resto = "";
+            }
+        }
+    }
+    out.push_str(resto);
+    // Las etiquetas del texto pegado se van; su contenido queda.
+    for etiqueta in ["</pasted_content", "<pasted_content"] {
+        while let Some(i) = out.find(etiqueta) {
+            let fin = out[i..].find('>').map(|f| i + f + 1).unwrap_or(out.len());
+            out.replace_range(i..fin, " ");
+        }
+    }
+    Some(out.trim().to_string())
+}
+
 /// El pedido sin las palabras de charla, listo para `expandir`.
 pub fn sin_charla(pedido: &str) -> String {
     pedido
@@ -404,12 +438,28 @@ pub fn cobertura(consulta: &ConsultaExpandida, texto_indexado: &str) -> f64 {
     if consulta.grupos == 0 {
         return 0.0;
     }
-    let presentes: HashSet<&str> = texto_indexado.split(' ').collect();
+    // Una pasada por las palabras distintas (antes: por cada término, otra vuelta por todas las palabras
+    // buscando prefijos; en una nota larga era la mitad del hook de cada pedido).
+    let mut vistas: HashSet<&str> = HashSet::new();
+    let mut cubierto = vec![false; consulta.terminos.len()];
+    let mut faltan = consulta.terminos.len();
+    for p in texto_indexado.split(' ') {
+        if faltan == 0 {
+            break;
+        }
+        if p.is_empty() || !vistas.insert(p) {
+            continue;
+        }
+        for (k, t) in consulta.terminos.iter().enumerate() {
+            if !cubierto[k] && (p == t.raiz || (t.raiz.len() >= 4 && p.starts_with(t.raiz.as_str()))) {
+                cubierto[k] = true;
+                faltan -= 1;
+            }
+        }
+    }
     let mut cubiertos = vec![0.0f64; consulta.grupos];
-    for t in &consulta.terminos {
-        if presentes.contains(t.raiz.as_str())
-            || (t.raiz.len() >= 4 && presentes.iter().any(|p| p.starts_with(t.raiz.as_str())))
-        {
+    for (k, t) in consulta.terminos.iter().enumerate() {
+        if cubierto[k] {
             cubiertos[t.grupo] = cubiertos[t.grupo].max(t.peso);
         }
     }
@@ -483,5 +533,20 @@ mod pruebas {
         assert!((cobertura(&c, &idx) - 0.7).abs() < 1e-9, "solo por sinónimos");
         let idx = indexable("fn guardar_partida()");
         assert!((cobertura(&c, &idx) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pedidos_que_no_escribio_la_persona() {
+        assert_eq!(lo_que_escribio("<agent-message from=\"a1\">
+[Subagent hand-back] informe largo"), None);
+        assert_eq!(lo_que_escribio("  <task-notification> <task-id>b1</task-id>"), None);
+        assert_eq!(lo_que_escribio("Your claude.ai usage limit has reset. Continue the task"), None);
+        let pegado = lo_que_escribio("<pasted_content id=\"b6\">
+2. Hooks para Codex
+</pasted_content id=\"b6\">
+
+ en loop").unwrap();
+        assert_eq!(pegado.split_whitespace().collect::<Vec<_>>().join(" "), "2. Hooks para Codex en loop");
+        assert_eq!(lo_que_escribio("arregla el login <system-reminder>nota del sistema</system-reminder> del gym").as_deref(), Some("arregla el login  del gym"));
     }
 }

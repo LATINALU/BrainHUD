@@ -1,15 +1,21 @@
 //! `brainhud`: la memoria de contexto de Claude en la consola, como servidor MCP
 //! y como hooks de Claude Code.
 
+mod analisis;
+mod anexar;
 mod app;
 mod consultas_grafo;
+mod figuras;
 mod formato;
+mod ganchos;
 mod hooks;
 mod hud;
 mod instalar;
 mod lectura;
 mod mcp;
+mod padre;
 mod permisos;
+mod vigia;
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -45,7 +51,12 @@ enum Orden {
         proyecto: Option<String>,
         #[arg(long)]
         silencioso: bool,
+        /// Después, analizar los proyectos (una memoria por proyecto).
+        #[arg(long)]
+        analizar: bool,
     },
+    /// Analiza los proyectos (o uno) y escribe su memoria: de qué tratan, arquitectura, archivos centrales, cómo probarlos.
+    Analizar { proyecto: Option<String> },
     /// Todo lo que se sabe de un tema.
     Sobre {
         tema: Vec<String>,
@@ -188,10 +199,33 @@ enum Orden {
         /// Correr en segundo plano (sin ocupar la consola) y salir en cuanto contesta.
         #[arg(long)]
         fondo: bool,
+        /// Lo que hacen los editores al arrancar: abrirlo si `abrir_hud` está prendido y no hay pestaña abierta.
+        #[arg(long, hide = true)]
+        auto: bool,
     },
+    /// Anexa a la memoria el contexto de un proyecto escrito por un editor de IA (archivo .md, o `-` / nada = entrada estándar).
+    Anexar {
+        archivo: Option<String>,
+        /// Qué editor lo escribió: windsurf, devin, nodecode, opencode, codex, cursor…
+        #[arg(long, default_value = "terminal")]
+        agente: String,
+        /// Proyecto (si no, el de la carpeta actual o el que nombra el texto).
+        #[arg(long)]
+        proyecto: Option<String>,
+        /// Para guardar más de un contexto del mismo proyecto (p. ej. «api», «decisiones»).
+        #[arg(long)]
+        titulo: Option<String>,
+    },
+    /// El pedido para pegarle a la IA de cualquier editor: que escriba el contexto del proyecto y lo anexe.
+    PromptMemoria {
+        #[arg(long, default_value = "mi-editor")]
+        agente: String,
+    },
+    /// Abrir el HUD solo al iniciar cualquier editor de IA: `on` u `off` (sin nada: cómo está).
+    AbrirHud { estado: Option<String> },
     /// Servidor MCP por stdio.
     Mcp,
-    /// Hook de Claude Code: inicio | pedido | herramienta (lee el evento por stdin).
+    /// Hook de Claude Code u otro agente (`--agente <id>`): inicio | pedido | herramienta | antes | fin (lee el evento por stdin).
     Hook {
         evento: String,
         /// Lo que sobra de la línea de dos mitades de hooks.json; se ignora.
@@ -202,8 +236,10 @@ enum Orden {
 
 fn main() {
     let cli = Cli::parse();
-    if let Orden::Hook { evento, .. } = &cli.orden {
-        hooks::correr(evento);
+    if let Orden::Hook { evento, resto } = &cli.orden {
+        // `--agente <id>`: el hook viene de otro agente (Codex, Gemini, Cursor…), no de Claude Code.
+        let agente = resto.iter().position(|a| a == "--agente").and_then(|i| resto.get(i + 1)).map(String::as_str);
+        hooks::correr(evento, agente);
         return;
     }
     if let Err(e) = correr(cli.orden) {
@@ -320,7 +356,12 @@ fn d(e: brainhud_dominio::ErrorDominio) -> anyhow::Error {
 fn correr(orden: Orden) -> Result<()> {
     let app = App::abrir()?;
     match orden {
-        Orden::Indexar { proyecto, silencioso } => {
+        Orden::Analizar { proyecto } => {
+            let solo = proyecto.map(|p| Proyectos { almacen: &app.almacen }.resolver(&p).map(|r| r.proyecto.id).unwrap_or(p));
+            let n = analisis::analizar(&app, solo.as_deref())?;
+            println!("Memoria escrita para {n} proyecto(s) en {}", normalizar(&brainhud_infraestructura::permiso::carpeta_memoria(&app.datos).join("proyectos")));
+        }
+        Orden::Indexar { proyecto, silencioso, analizar } => {
             let solo = match proyecto {
                 Some(p) => Some(Proyectos { almacen: &app.almacen }.resolver(&p).map(|r| r.proyecto.id).unwrap_or(p)),
                 None => None,
@@ -344,6 +385,12 @@ fn correr(orden: Orden) -> Result<()> {
             if !silencioso {
                 eprint!("\r\x1b[2K");
                 println!("{}", formato::indexado(&inf));
+            }
+            if analizar && app.config.permiso().concedido {
+                let n = analisis::analizar(&app, None)?;
+                if !silencioso {
+                    println!("Memoria de {n} proyecto(s) escrita.");
+                }
             }
         }
         Orden::Sobre { tema, json, carpeta } => {
@@ -551,8 +598,37 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
         }
         Orden::Mcp => mcp::servir(&app)?,
-        Orden::Hud { puerto, sin_navegador, quedarse, fondo } => {
-            hud::servir(app, puerto, !sin_navegador, quedarse, fondo)?
+        Orden::Hud { auto: true, .. } => hud::abrir_automatico(&app)?,
+        Orden::Hud { puerto, sin_navegador, quedarse, fondo, .. } => hud::servir(app, puerto, !sin_navegador, quedarse, fondo)?,
+        Orden::Anexar { archivo, agente, proyecto, titulo } => {
+            let texto = match archivo.as_deref() {
+                None | Some("-") => {
+                    let mut t = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
+                    t
+                }
+                Some(f) => std::fs::read_to_string(f).map_err(|e| anyhow!("no pude leer {f}: {e}"))?,
+            };
+            let r = anexar::anexar(&app, &agente, proyecto.as_deref(), titulo.as_deref(), &texto)?;
+            println!("Anexado a la memoria de BrainHUD: {r}");
+        }
+        Orden::PromptMemoria { agente } => println!("{}", anexar::prompt(&app, &agente)),
+        Orden::AbrirHud { estado } => {
+            let mut c = Config::cargar(&app.datos);
+            match estado.as_deref().map(str::to_lowercase).as_deref() {
+                Some("on" | "si" | "sí" | "prender" | "true") => c.abrir_hud = true,
+                Some("off" | "no" | "apagar" | "false") => c.abrir_hud = false,
+                Some(x) => anyhow::bail!("usa `on` u `off` (no «{x}»)"),
+                None => {}
+            }
+            if estado.is_some() {
+                c.guardar(&app.datos)?;
+            }
+            println!(
+                "Abrir el HUD al iniciar un editor de IA: {}. {}",
+                if c.abrir_hud { "PRENDIDO" } else { "APAGADO" },
+                if c.abrir_hud { "Para apagarlo: `brainhud abrir-hud off`." } else { "Para prenderlo: `brainhud abrir-hud on`." }
+            );
         }
         Orden::Hook { .. } => unreachable!(),
     }

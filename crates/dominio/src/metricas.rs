@@ -128,10 +128,19 @@ pub fn calcular(aportes: &[Aporte], toques: &[Toque], desde: i64) -> Metricas {
             }
             _ => {}
         }
-        for r in &a.rutas {
+        // En un Pedido, `detalle` lleva la carpeta del proyecto de cada ruta, alineadas y separadas por `|`.
+        let raices: Vec<&str> = if a.tipo == TipoAporte::Pedido { a.detalle.split('|').collect() } else { Vec::new() };
+        for (i, r) in a.rutas.iter().enumerate() {
             m.rutas_entregadas += 1;
             d.1 += 1;
-            let usada = usos.get(&(a.sesion.as_str(), r.as_str())).is_some_and(|v| v.iter().any(|&c| c >= a.cuando));
+            // Acierto: después, en esa sesión, se abrió la nota o se trabajó en su proyecto (el contexto se
+            // entrega resumido justamente para no tener que abrirlo).
+            let abierta = usos.get(&(a.sesion.as_str(), r.as_str())).is_some_and(|v| v.iter().any(|&c| c >= a.cuando));
+            let trabajo = raices.get(i).filter(|x| !x.is_empty()).is_some_and(|raiz| {
+                let pre = format!("{}/", raiz.to_lowercase());
+                usos.iter().any(|((s, ruta), v)| *s == a.sesion && ruta.to_lowercase().starts_with(&pre) && v.iter().any(|&c| c >= a.cuando))
+            });
+            let usada = abierta || trabajo;
             if usada {
                 m.rutas_usadas += 1;
                 d.2 += 1;
@@ -196,6 +205,15 @@ mod pruebas {
         assert_eq!(m.tokens, 200 + 100 + 20 + 1000);
         assert_eq!(m.sesiones, 2);
         assert_eq!(m.ignoradas, vec![]); // b.md se ignoró 1 vez: no llega a 2
+    }
+
+    #[test]
+    fn acierto_por_trabajar_en_el_proyecto() {
+        let mut a = ap("s", 100, TipoAporte::Pedido, 350, &["/m/notas/tienda.md", "/m/notas/otra.md"]);
+        a.detalle = "C:/p/tienda|".into();
+        let t = vec![Toque { sesion: "s".into(), ruta: "C:/p/tienda/src/caja.rs".into(), accion: Accion::Editar, cuando: 150 }];
+        let m = calcular(&[a], &t, 0);
+        assert_eq!((m.rutas_entregadas, m.rutas_usadas), (2, 1), "la de la tienda acertó: se trabajó en ese proyecto");
     }
 
     #[test]

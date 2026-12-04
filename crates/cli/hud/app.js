@@ -1633,6 +1633,17 @@ async function cargarMetricas() {
   poner($('#metricas'), ...hijos);
 }
 
+async function cargarOpciones() {
+  const caja = $('#opt-abrir-hud');
+  const o = await api('/api/abrir_hud');
+  caja.checked = !!o.abrir_hud;
+  caja.onchange = async () => {
+    const r = await fetch('/api/abrir_hud', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ abrir_hud: caja.checked }) });
+    const j = await r.json().catch(() => ({}));
+    aviso(j.abrir_hud ? 'Se abrirá al iniciar cualquier editor de IA.' : 'Ya no se abrirá solo (puedes abrirlo con `brainhud hud`).', 4000);
+  };
+}
+
 async function cargarAprendido() {
   const l = await api('/api/aprendido');
   $('#cuenta-aprendido').textContent = l.length ? `· ${l.length}` : '';
@@ -1669,6 +1680,9 @@ function verSkill(n) {
     el('h3', {}, n.etiqueta),
     el('p', {}, n.detalle || ''),
     bloqueRuta(n.ruta),
+    /^(100x|prove-it)/.test(n.etiqueta)
+      ? el('p', { class: 'vacio' }, 'De 100x-engineer-skill (MIT, ver THIRD_PARTY.md). Necesita el CLI `100x` (Node 22+) instalado aparte.')
+      : null,
     el('p', { class: 'vacio' }, 'Vive en el cerebelo. Cuando Claude la usa, su señal sube al núcleo: antes de seguirla consulta la memoria.'));
   abrirPanel();
 }
@@ -1882,26 +1896,60 @@ function refrescarLuego(ms = 6000) {
   }, ms);
 }
 
-function conectar() {
-  const fuente = new EventSource('/api/eventos');
-  const punto = $('#punto-vivo');
-  fuente.onopen = () => { punto.className = 'punto vivo'; punto.title = 'En vivo'; };
-  fuente.onerror = () => { punto.className = 'punto caido'; punto.title = 'Desconectado: reintentando…'; };
-  fuente.addEventListener('actividad', (ev) => recibirActividad(JSON.parse(ev.data)));
-  fuente.addEventListener('toque', (ev) => {
-    const t = JSON.parse(ev.data);
-    recibirToque(t);
+// Una sola pestaña tiene la conexión en vivo y reparte los eventos a las demás. Chrome deja 6 conexiones
+// por servidor entre TODAS las pestañas: con 6 HUD abiertos, cada uno con su EventSource, nada más cargaba
+// (ni la página ni las figuras). La pestaña que tiene el candado conecta; si se cierra, otra toma el relevo.
+const CANAL = 'BroadcastChannel' in window ? new BroadcastChannel('brainhud-eventos') : null;
+let tFiguras = 0;
+function figurasLuego() {
+  clearTimeout(tFiguras);
+  tFiguras = setTimeout(() => cargarFiguras().catch(() => {}), 1200);
+}
+function manejarEvento(tipo, datos) {
+  if (tipo === 'actividad') {
+    recibirActividad(datos);
+    // Un build de anatomy corre por terminal: la figura puede estar lista.
+    if (datos.tipo === 'herramienta') figurasLuego();
+  } else if (tipo === 'toque') {
+    recibirToque(datos);
     refrescarLuego();
-  });
-  fuente.addEventListener('indexado', async () => {
+    if (/\.html?$/i.test(datos.ruta || '')) figurasLuego();
+  }
+  else if (tipo === 'indexado') {
     aviso('Índice actualizado');
-    await Promise.allSettled([cargarEstado(), cargarMapa(), cargarSalud(), cargarProyectos(), cargarSkills()]);
+    Promise.allSettled([cargarEstado(), cargarMapa(), cargarSalud(), cargarProyectos(), cargarSkills()]);
+  } else if (tipo === 'latido') {
+    $('#btn-indexar').disabled = datos.indexando;
+    if (datos.indexando !== E.indexando) cargarEstado();
+  } else if (tipo === 'estado') {
+    const punto = $('#punto-vivo');
+    punto.className = datos.vivo ? 'punto vivo' : 'punto caido';
+    punto.title = datos.vivo ? (datos.propia ? 'En vivo' : 'En vivo (conexión compartida con otra pestaña)') : 'Desconectado: reintentando…';
+  }
+}
+function abrirFuente() {
+  return new Promise(() => {
+    const fuente = new EventSource('/api/eventos');
+    const repartir = (tipo, datos) => {
+      manejarEvento(tipo, datos);
+      if (CANAL) CANAL.postMessage({ tipo, datos: tipo === 'estado' ? { ...datos, propia: false } : datos });
+    };
+    fuente.onopen = () => repartir('estado', { vivo: true, propia: true });
+    fuente.onerror = () => repartir('estado', { vivo: false });
+    for (const tipo of ['actividad', 'toque', 'indexado', 'latido']) {
+      fuente.addEventListener(tipo, (ev) => repartir(tipo, JSON.parse(ev.data)));
+    }
+    // La promesa no se cumple nunca: el candado queda tomado mientras la pestaña viva.
   });
-  fuente.addEventListener('latido', (ev) => {
-    const d = JSON.parse(ev.data);
-    $('#btn-indexar').disabled = d.indexando;
-    if (d.indexando !== E.indexando) cargarEstado();
-  });
+}
+function conectar() {
+  if (CANAL) CANAL.onmessage = (ev) => manejarEvento(ev.data.tipo, ev.data.datos);
+  if (navigator.locks && CANAL) {
+    manejarEvento('estado', { vivo: true, propia: false });
+    navigator.locks.request('brainhud-eventos', () => abrirFuente());
+  } else {
+    abrirFuente();
+  }
 }
 
 // ---------- el río: lo que tocó cada charla en los últimos 10 minutos ----------
@@ -1943,7 +1991,8 @@ function dibujarRio() {
     const s = sesion(sid);
     const y = 6 + alto * i + alto / 2;
     rctx.fillStyle = s.color;
-    rctx.fillText(`${sid.slice(0, 8)}${s.proyecto ? ' · ' + recortar(s.proyecto, 10) : ''}`, 8, y + 3);
+    const quien = sid.startsWith('agente:') ? recortar(sid.slice(7), 14) : 'claude ' + sid.slice(0, 6);
+    rctx.fillText(`${quien}${s.proyecto ? ' · ' + recortar(s.proyecto, 10) : ''}`, 8, y + 3);
     rctx.strokeStyle = s.color;
     rctx.globalAlpha = 0.25;
     rctx.beginPath(); rctx.moveTo(izq, y); rctx.lineTo(der, y); rctx.stroke();
@@ -1994,6 +2043,73 @@ function medirLados() {
   }
 }
 
+// ── Holograma 3D (anatomy): una ventana sobre el cerebro ─────────────────────────────────────
+// Cuando un agente termina un modelo (el usuario pidió que le explicara algo en 3D), se abre sola con él.
+// «Holo 3D» (o la tecla H) la abre a mano con la lista. Cada figura corre en un iframe aislado (sin red).
+const H = { figuras: [], actual: '', vistas: null };
+const urlFigura = (ruta) => '/figura?ruta=' + encodeURIComponent(ruta);
+function mostrarFigura(ruta, recargar = false) {
+  H.actual = ruta;
+  const f = H.figuras.find((x) => x.ruta === ruta);
+  $('#holo-vacio').hidden = !!f;
+  const v = $('#holo-grande-vista');
+  if (!f) { v.removeAttribute('src'); delete v.dataset.ruta; return; }
+  if (recargar || v.dataset.ruta !== ruta) { v.dataset.ruta = ruta; v.src = urlFigura(ruta) + (recargar ? '&v=' + Date.now() : ''); }
+  $('#holo-lista').value = ruta;
+  $('#holo-grande-titulo').textContent = 'HOLO 3D · ' + f.titulo.toUpperCase();
+  $('#holo-nota').textContent = (f.ejemplo ? 'ejemplo de la skill · ' : '') + f.ruta;
+}
+function abrirHolo(ruta, recargar = false) {
+  $('#holo-grande').hidden = false;
+  mostrarFigura(ruta || H.actual || (H.figuras[0] && H.figuras[0].ruta) || '', recargar);
+}
+function cerrarHolo() {
+  $('#holo-grande').hidden = true;
+  // Sin la ventana a la vista, la figura no sigue gastando: se descarga.
+  const v = $('#holo-grande-vista');
+  v.removeAttribute('src');
+  delete v.dataset.ruta;
+}
+async function cargarFiguras() {
+  const lista = await api('/api/figuras');
+  H.figuras = lista;
+  $('#holo-cuenta').textContent = lista.length ? `· ${lista.length}` : '';
+  poner($('#holo-lista'), ...lista.map((f) => el('option', { value: f.ruta }, (f.ejemplo ? '◇ ' : '◆ ') + f.titulo)));
+  // Un modelo del usuario que no estaba la vez anterior: se abre solo (no al cargar la página).
+  const nuevas = lista.filter((f) => !f.ejemplo && H.vistas && !H.vistas.has(f.ruta + '@' + f.cuando));
+  H.vistas = new Set(lista.map((f) => f.ruta + '@' + f.cuando));
+  if (nuevas.length) {
+    abrirHolo(nuevas[0].ruta, true); // también si es un modelo rehecho (misma ruta, otra fecha)
+    aviso('Modelo 3D listo: ' + nuevas[0].titulo);
+  } else if (!$('#holo-grande').hidden) {
+    $('#holo-lista').value = H.actual;
+  }
+}
+$('#holo-lista').addEventListener('change', (ev) => mostrarFigura(ev.target.value));
+$('#btn-holo').addEventListener('click', () => ($('#holo-grande').hidden ? abrirHolo() : cerrarHolo()));
+$('#holo-cerrar').addEventListener('click', cerrarHolo);
+$('#holo-grande').addEventListener('click', (ev) => { if (ev.target.id === 'holo-grande') cerrarHolo(); });
+document.addEventListener('keydown', (ev) => {
+  const escribiendo = ev.target.matches && ev.target.matches('input, textarea, select');
+  if (ev.key === 'Escape' && !$('#holo-grande').hidden) cerrarHolo();
+  else if (!escribiendo && (ev.key === 'h' || ev.key === 'H') && !ev.ctrlKey && !ev.metaKey && !ev.altKey) $('#btn-holo').click();
+});
+async function explicarConAnatomy() {
+  const tema = $('#holo-tema').value.trim();
+  if (!tema) { $('#holo-nota').textContent = 'Escribe qué quieres que te explique en 3D.'; $('#holo-tema').focus(); return; }
+  const cmd = `/brainhud:anatomy ${tema}, interactiva`;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    $('#holo-nota').textContent = 'Copiado: pégalo en tu editor de IA. El modelo se abrirá aquí solo al terminar.';
+  } catch (_) {
+    $('#holo-tema').value = cmd;
+    $('#holo-tema').select();
+    $('#holo-nota').textContent = 'Copia el comando (Ctrl+C) y pégalo en tu editor de IA.';
+  }
+}
+$('#holo-explicar').addEventListener('click', explicarConAnatomy);
+$('#holo-tema').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') explicarConAnatomy(); });
+
 async function cargarSesion() {
   const d = await api('/api/sesion');
   L.datos = d;
@@ -2003,7 +2119,7 @@ async function cargarSesion() {
 let tSesion = null;
 function sesionLuego(ms = 700) {
   clearTimeout(tSesion);
-  tSesion = setTimeout(() => cargarSesion().catch(() => {}), ms);
+  tSesion = setTimeout(() => { cargarSesion().catch(() => {}); cargarAgentes().catch(() => {}); }, ms);
 }
 
 function pintarProyecto(d) {
@@ -2013,7 +2129,7 @@ function pintarProyecto(d) {
     return;
   }
   const p = d.proyecto;
-  $('#lp-sesion').textContent = d.sesion.slice(0, 8);
+  $('#lp-sesion').textContent = d.sesion.startsWith('agente:') ? d.sesion.slice(7).toUpperCase() : 'CLAUDE · ' + d.sesion.slice(0, 8);
   $('#lp-nombre').textContent = p ? p.nombre : 'FUERA DE UN PROYECTO';
   $('#lp-sub').textContent = p ? `${(p.lenguajes || []).join(' · ')} · ${p.archivos} archivos · ${miles(p.simbolos)} símbolos` : 'los archivos tocados no son de un proyecto conocido';
   const g = d.git;
@@ -2080,6 +2196,45 @@ function pintarCifrasIA(d) {
     cifra(String(c.guardian), 'avisos guardián', c.guardian ? 'alerta' : '', (c.guardian_detalle || []).join('\n')));
 }
 
+// ---------- uso por editor de IA ----------
+const COLOR_EDITOR = { claude: '#d97757', windsurf: '#22d3ee', devin: '#69db7c', nodecode: '#b197fc', opencode: '#ffd43b', codex: '#74c0fc', cursor: '#f783ac', gemini: '#4dabf7', copilot: '#adb5bd', cline: '#ff922b', kilo: '#63e6be', zed: '#e599f7' };
+function colorEditor(n) {
+  const base = n.split('+')[0];
+  return COLOR_EDITOR[base] || `hsl(${hue(base)}, 70%, 65%)`;
+}
+async function cargarAgentes() {
+  if (!L.visible) return;
+  const d = await api('/api/agentes');
+  const caja = $('#ia-agentes');
+  const xs = d.agentes || [];
+  $('#ia-agentes-cuenta').textContent = xs.length ? String(xs.length) : '';
+  poner(caja, ...(xs.length ? xs.map((a) => {
+    const col = colorEditor(a.nombre);
+    const estado = a.activo ? 'activo' : a.conectado ? 'conectado' : 'en reposo';
+    const hace = a.ultimo ? ' · ' + haceCuanto(d.ahora - a.ultimo) : '';
+    const mini = el('canvas', { class: 'ia-mini', width: 184, height: 36 });
+    const cifras = el('span', { class: 'cifras', title: `${a.creados} creados · ${a.editados} modificados · ${a.leidos} leídos · ${a.consultas} consultas a la memoria · ${a.anexados} contextos anexados (24 h)${a.compartido ? ' · Algunos cambios se atribuyen a más de un editor (miraban el mismo proyecto).' : ''}` },
+      el('i', {}, '+'), String(a.creados), ' ', el('i', {}, '✎'), String(a.editados), ' ', el('i', {}, '⬡'), String(a.consultas), a.anexados ? ' ' : '', a.anexados ? el('i', {}, '◎') : null, a.anexados ? String(a.anexados) : '',
+      a.proyecto ? '  · ' + a.proyecto : '');
+    const tarjeta = el('div', { class: `ia-agente ${a.activo ? 'activo' : ''} ${a.conectado ? 'conectado' : ''}`, style: `--col:${col}` },
+      el('div', { class: 'fila1' }, el('i', { class: 'punto' }), el('b', {}, a.nombre === 'claude' ? 'Claude Code' : a.nombre), el('small', {}, estado + hace)),
+      el('div', { class: 'fila2' }, mini, cifras));
+    // Mini gráfica: actividad por minuto, los últimos 30.
+    requestAnimationFrame(() => {
+      const g = mini.getContext('2d');
+      const s = a.serie || [];
+      const max = Math.max(1, ...s);
+      g.clearRect(0, 0, 184, 36);
+      g.strokeStyle = 'rgba(80,220,255,0.12)';
+      g.beginPath(); g.moveTo(0, 35); g.lineTo(184, 35); g.stroke();
+      g.fillStyle = col;
+      s.forEach((v, i) => { if (!v) return; const h = Math.max(3, (v / max) * 32); g.globalAlpha = 0.35 + 0.65 * (i / s.length); g.fillRect(i * (184 / s.length), 35 - h, 184 / s.length - 1.5, h); });
+      g.globalAlpha = 1;
+    });
+    return tarjeta;
+  }) : [el('div', { class: 'vacio' }, 'Cuando uses un editor conectado, aparece aquí.')]));
+}
+
 /** Una línea en el flujo de acciones (las más nuevas arriba). */
 function agregarFlujo(tipo, texto, cuando, sesionId, animar) {
   const col = COLOR_ACCION[tipo] || COLOR_ACT[tipo] || '#7fe9ff';
@@ -2094,7 +2249,8 @@ function pintarFlujo() {
   poner($('#ia-flujo'), ...xs.map((f, i) => {
     const li = el('li', { class: (f.animar && i === 0 ? 'nuevo' : '') + (activa && f.sesion && f.sesion !== activa ? ' viejo' : ''), style: `--col:${f.col}`, title: f.texto },
       el('span', { class: 'h' }, hora(f.cuando)), el('span', { class: 'g' }, GLIFO[f.tipo] || '·'),
-      el('span', { class: 't' }, el('em', {}, VERBO[f.tipo] || f.tipo.toUpperCase()), ' ' + f.texto));
+      el('span', { class: 't' }, el('em', {}, VERBO[f.tipo] || f.tipo.toUpperCase()), ' ' + f.texto,
+        f.sesion && f.sesion.startsWith('agente:') ? el('small', { class: 'quien' }, ' · ' + f.sesion.slice(7)) : null));
     return li;
   }));
   xs.forEach((f) => (f.animar = false));
@@ -2291,7 +2447,7 @@ async function iniciar() {
     aviso('No pude cargar el mapa: ' + e.message, 8000);
   }
   requestAnimationFrame(bucle);
-  Promise.allSettled([cargarEstado(), cargarSalud(), cargarAprendido(), cargarSkills(), cargarProyectos(), cargarMetricas()]);
+  Promise.allSettled([cargarEstado(), cargarSalud(), cargarAprendido(), cargarSkills(), cargarProyectos(), cargarMetricas(), cargarOpciones()]);
   try {
     const r = await api('/api/toques');
     for (const t of r.toques) recibirToque(t, false);
@@ -2302,6 +2458,10 @@ async function iniciar() {
   conectar();
   cargarSesion().catch(() => {});
   setInterval(() => cargarSesion().catch(() => {}), 15000);
+  cargarAgentes().catch(() => {});
+  setInterval(() => cargarAgentes().catch(() => {}), 10000);
+  cargarFiguras().catch(() => {});
+  setInterval(() => cargarFiguras().catch(() => {}), 15000);
   setInterval(cargarEstado, 30000);
   setInterval(cargarMetricas, 30000);
 }

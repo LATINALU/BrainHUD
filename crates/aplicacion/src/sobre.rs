@@ -49,8 +49,19 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
         if c.vacia() {
             return Ok(inf);
         }
-        let notas = self.rankear_notas(&c, op)?;
-        let mejor_cob = notas.first().map(|n| n.0.cobertura).unwrap_or(0.0);
+        let (notas, secciones) = self.rankear_notas(&c, op)?;
+        // La confianza sale de la mejor sección (no del documento entero) de las primeras notas, y el
+        // nombre y la descripción de la nota cuentan como parte de cada sección.
+        let mejor_cob = notas
+            .iter()
+            .take(3)
+            .map(|(_, n)| {
+                let cabeza = format!("{} {}", n.nombre, n.descripcion);
+                let sec = secciones.get(&n.ruta).copied().unwrap_or_else(|| busqueda::cobertura_seccion(&n.cuerpo, &c));
+                let cab = texto::cobertura(&c, &texto::indexable(&cabeza));
+                sec.max(cab)
+            })
+            .fold(0.0, f64::max);
 
         let mut citado: Vec<String> = Vec::new();
         for (enc, nota) in notas.into_iter().take(op.leer_primero) {
@@ -65,7 +76,7 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
                     citado.push(r);
                 }
             }
-            inf.leer_primero.push(enc);
+            inf.leer_primero.push(con_tramo(enc, &nota, &c));
         }
         inf.codigo_citado = citado;
 
@@ -99,9 +110,12 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
 
     /// Notas ordenadas, con los índices reemplazados por las notas que nombran
     /// y la nota que se suele leer junto con la primera.
-    fn rankear_notas(&self, c: &ConsultaExpandida, op: &OpcionesSobre) -> Resultado<Vec<(NotaEncontrada, Nota)>> {
+    /// También devuelve la cobertura por sección ya calculada de cada nota (ruta → valor), para no repetirla.
+    #[allow(clippy::type_complexity)]
+    fn rankear_notas(&self, c: &ConsultaExpandida, op: &OpcionesSobre) -> Resultado<(Vec<(NotaEncontrada, Nota)>, HashMap<String, f64>)> {
         let candidatos = self.almacen.buscar_notas(c, 40)?;
         let mut por_ruta: HashMap<String, (NotaEncontrada, Nota)> = HashMap::new();
+        let mut secciones: HashMap<String, f64> = HashMap::new();
 
         for cand in candidatos {
             let nota = cand.item;
@@ -109,6 +123,17 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
             let mismo = match (&op.proyecto_actual, &nota.proyecto) {
                 (Some(a), Some(b)) => Some(a == b),
                 _ => None,
+            };
+            // Las palabras tienen que estar juntas en alguna parte (ventanas de líneas), no dispersas
+            // por un documento largo; el nombre y la descripción también valen.
+            // Sin ninguna palabra en la nota, la sección no puede cambiar nada (cob.min(..) = 0): no se mide.
+            let cob = if cob > 0.0 {
+                let sec = busqueda::cobertura_seccion(&nota.cuerpo, c);
+                secciones.insert(nota.ruta.clone(), sec);
+                let cerca = sec.max(texto::cobertura(c, &texto::indexable(&format!("{} {}", nota.nombre, nota.descripcion))));
+                cob.min(cerca.max(cob * 0.5))
+            } else {
+                0.0
             };
             let p = puntaje(cand.bm25, cob, nota.tipo.peso(), 0.0, mismo);
 
@@ -121,7 +146,7 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
                     let ruta_destino = format!("{}/{}.md", nota.carpeta(), destino);
                     if let Some(n) = self.almacen.nota(&ruta_destino)? {
                         let cob_n = texto::cobertura(c, &texto::indexable(&format!("{} {} {}", linea, n.descripcion, n.cuerpo)));
-                        let enc = encontrada(&n, p * 0.9, cob_n.max(cob), vec![Motivo::Indice(clave_de_ruta(&nota.ruta))], c);
+                        let enc = encontrada(&n, p * 0.9, cob_n.max(cob), vec![Motivo::Indice(clave_de_ruta(&nota.ruta))]);
                         sumar(&mut por_ruta, enc, n);
                     }
                 }
@@ -131,7 +156,7 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
             if mismo == Some(true) {
                 motivos.push(Motivo::ProyectoActual);
             }
-            let enc = encontrada(&nota, p, cob, motivos, c);
+            let enc = encontrada(&nota, p, cob, motivos);
             sumar(&mut por_ruta, enc, nota);
         }
 
@@ -152,7 +177,7 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
                 }
                 if let Some(n) = self.almacen.nota(&vecina)? {
                     let p = base * 0.15 * (1.0 + peso.min(3.0));
-                    let enc = encontrada(&n, p, 0.0, vec![Motivo::Aprendido(clave_de_ruta(&ruta_primera))], c);
+                    let enc = encontrada(&n, p, 0.0, vec![Motivo::Aprendido(clave_de_ruta(&ruta_primera))]);
                     let pos = op.leer_primero.saturating_sub(1).min(lista.len());
                     lista.retain(|(e, _)| e.ruta != n.ruta);
                     lista.insert(pos.min(lista.len()), (enc, n));
@@ -160,12 +185,13 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
                 break;
             }
         }
-        Ok(lista)
+        Ok((lista, secciones))
     }
 }
 
-fn encontrada(n: &Nota, puntaje: f64, cobertura: f64, motivos: Vec<Motivo>, c: &ConsultaExpandida) -> NotaEncontrada {
-    let tramo = busqueda::mejor_tramo(&n.cuerpo, c, 0);
+/// El tramo (qué líneas leer y la cita) es caro: pasa la nota entera a raíces. Se calcula después, solo para
+/// las notas que se entregan (`con_tramo`), no para las ~40 candidatas.
+fn encontrada(n: &Nota, puntaje: f64, cobertura: f64, motivos: Vec<Motivo>) -> NotaEncontrada {
     NotaEncontrada {
         ruta: n.ruta.clone(),
         nombre: n.nombre.clone(),
@@ -175,9 +201,17 @@ fn encontrada(n: &Nota, puntaje: f64, cobertura: f64, motivos: Vec<Motivo>, c: &
         puntaje,
         cobertura,
         motivos,
-        tramo: tramo.as_ref().map(|t| (t.0, t.1)),
-        cita: tramo.map(|t| t.2),
+        tramo: None,
+        cita: None,
     }
+}
+
+fn con_tramo(mut enc: NotaEncontrada, n: &Nota, c: &ConsultaExpandida) -> NotaEncontrada {
+    if let Some(t) = busqueda::mejor_tramo(&n.cuerpo, c, 0) {
+        enc.tramo = Some((t.0, t.1));
+        enc.cita = Some(t.2);
+    }
+    enc
 }
 
 /// Si la misma nota llega por dos caminos, suma lo mejor de ambos.

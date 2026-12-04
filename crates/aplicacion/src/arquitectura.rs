@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use brainhud_dominio::arquitectura::{ReglasArquitectura, Violacion};
+use brainhud_dominio::arquitectura::{parece_raiz_composicion, ReglasArquitectura, Violacion};
 use brainhud_dominio::proyecto::Proyecto;
 use brainhud_dominio::puertos::Almacen;
 use brainhud_dominio::referencias::familia;
@@ -57,13 +57,15 @@ pub struct InformeArquitectura {
     /// Capa → cuántos archivos tiene.
     pub capas: BTreeMap<String, usize>,
     pub violaciones: Vec<Violacion>,
+    /// Archivos con violaciones que parecen composition root (para proponer la excepción, no para aplicarla).
+    pub parecen_raiz: Vec<String>,
 }
 
 pub fn auditar<A: Almacen + ?Sized>(almacen: &A, proyecto: &str, leer: &dyn Fn(&str) -> Option<String>) -> Resultado<InformeArquitectura> {
     let p = Proyectos { almacen }.resolver(proyecto)?.proyecto;
     let archivos: Vec<String> = almacen.usos_de_proyecto(&p.id)?.into_iter().map(|(r, _)| r).collect();
     let reglas = reglas(&p, archivos.iter().map(String::as_str), leer)?;
-    let mut inf = InformeArquitectura { proyecto: p.clone(), reglas: None, capas: BTreeMap::new(), violaciones: Vec::new() };
+    let mut inf = InformeArquitectura { proyecto: p.clone(), reglas: None, capas: BTreeMap::new(), violaciones: Vec::new(), parecen_raiz: Vec::new() };
     let Some(r) = reglas else { return Ok(inf) };
     let defs = definiciones(&p, &almacen.simbolos_de_proyecto(&p.id)?);
     let vacio = HashMap::new();
@@ -75,7 +77,11 @@ pub fn auditar<A: Almacen + ?Sized>(almacen: &A, proyecto: &str, leer: &dyn Fn(&
         let Some(capa) = r.capa_de(rel) else { continue };
         *inf.capas.entry(capa.to_string()).or_insert(0) += 1;
         if let Some(t) = leer(a) {
-            inf.violaciones.extend(r.revisar(rel, &t, defs.get(familia(a)).unwrap_or(&vacio)));
+            let v = r.revisar(rel, &t, defs.get(familia(a)).unwrap_or(&vacio));
+            if !v.is_empty() && parece_raiz_composicion(rel, &t) {
+                inf.parecen_raiz.push(rel.to_string());
+            }
+            inf.violaciones.extend(v);
         }
     }
     inf.reglas = Some(r);

@@ -49,6 +49,11 @@ pub struct ReglasArquitectura {
     /// Rutas (globs) que no se revisan: generados, pruebas, referencias.
     #[serde(default)]
     pub ignorar: Vec<String>,
+    /// Composition root: archivos (globs) que arman la aplicación registrando piezas de todas las capas
+    /// (inyección de dependencias). Ahí mezclar capas es su trabajo, así que no se revisan. Nunca se llena
+    /// solo: el guardián lo PROPONE (ver `parece_raiz_composicion`) y la persona decide.
+    #[serde(default)]
+    pub raiz_composicion: Vec<String>,
     /// De dónde salieron (archivo o «detectadas»); no se lee del JSON.
     #[serde(skip)]
     pub origen: String,
@@ -110,6 +115,7 @@ impl ReglasArquitectura {
             prohibido,
             textos: Vec::new(),
             ignorar: vec!["**/test/**".into(), "**/tests/**".into(), "**/referencia*/**".into()],
+            raiz_composicion: Vec::new(),
             origen: "detectadas (DDD)".into(),
         })
     }
@@ -129,7 +135,7 @@ impl ReglasArquitectura {
     }
 
     pub fn ignorado(&self, rel: &str) -> bool {
-        self.ignorar.iter().any(|g| glob(g, rel))
+        self.ignorar.iter().any(|g| glob(g, rel)) || self.raiz_composicion.iter().any(|g| glob(g, rel))
     }
 
     /// Capa de un archivo (ruta relativa a la raíz): la carpeta de capa más profunda, o el glob que coincide.
@@ -286,6 +292,25 @@ impl Violacion {
         let por = if self.por.is_empty() { String::new() } else { format!(" — {}", self.por) };
         format!("{}:{} {que}{por}", self.archivo, self.linea)
     }
+}
+
+/// Si un archivo parece un composition root (el lugar que registra las dependencias de todas las capas):
+/// por el nombre (`presentation_di.dart`, `injection.ts`, `container.rs`, `bootstrap.py`…) o porque registra
+/// varias piezas en un contenedor (`getIt.registerFactory`, `services.AddScoped`, `container.bind`…).
+/// Solo sirve para proponer la excepción; quién decide es la persona.
+pub fn parece_raiz_composicion(rel: &str, texto: &str) -> bool {
+    let archivo = rel.rsplit('/').next().unwrap_or(rel).to_lowercase();
+    let tallo = archivo.split('.').next().unwrap_or(&archivo);
+    let partes: Vec<&str> = tallo.split(['_', '-']).collect();
+    const NOMBRES: &[&str] = &["di", "ioc", "injection", "injector", "inyeccion", "container", "contenedor", "composition", "composicion", "locator", "bootstrap", "wiring", "dependencies", "dependencias", "providers", "registry"];
+    if partes.iter().any(|p| NOMBRES.contains(p)) || NOMBRES.iter().any(|n| n.len() > 3 && tallo.contains(n)) {
+        return true;
+    }
+    const REGISTROS: &[&str] = &[
+        "registerFactory", "registerSingleton", "registerLazySingleton", "isRegistered<", "AddScoped", "AddSingleton", "AddTransient",
+        "container.bind", "container.register", ".bind(", "provide(", "@Module", "@Provides",
+    ];
+    REGISTROS.iter().map(|r| texto.matches(r).count()).sum::<usize>() >= 2
 }
 
 /// Nombres de los que depende una línea de código: sin comentarios al final ni textos entre
@@ -476,5 +501,24 @@ final AppDatabase db;
         assert_eq!(v.len(), 1);
         assert!(v[0].resumen().contains("rusqlite"));
         assert!(ReglasArquitectura::desde_json(r#"{"capas":[],"prohibido":[{"desde":"x","hacia":[]}]}"#, "x").is_err());
+    }
+
+    #[test]
+    fn raiz_de_composicion_se_propone_y_se_respeta() {
+        assert!(parece_raiz_composicion("lib/src/infrastructure/config/presentation_di.dart", ""));
+        assert!(parece_raiz_composicion("src/injection.ts", ""));
+        assert!(parece_raiz_composicion("app/wire.py", "c.bind(A)
+c.bind(B)
+"));
+        assert!(!parece_raiz_composicion("src/infraestructura/sqlite.rs", "fn guardar() {}"));
+        assert!(!parece_raiz_composicion("src/dominio/disco.rs", ""), "«di» solo cuenta como palabra entera");
+        let mut r = ReglasArquitectura::detectar(["lib/domain/a.dart", "lib/infrastructure/b.dart", "lib/presentation/c.dart"]).unwrap();
+        let rel = "lib/infrastructure/presentation_di.dart";
+        assert_eq!(r.capa_de(rel), Some("infraestructura"));
+        let texto = "import '../presentation/bloc.dart';
+";
+        assert!(!r.revisar(rel, texto, &HashMap::new()).is_empty(), "sin declararla, avisa");
+        r.raiz_composicion.push("**/*_di.dart".into());
+        assert!(r.revisar(rel, texto, &HashMap::new()).is_empty(), "declarada, se respeta");
     }
 }

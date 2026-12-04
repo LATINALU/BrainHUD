@@ -12,10 +12,15 @@ path = "src/main.rs"
 brainhud-dominio = { path = "../dominio" }
 brainhud-aplicacion = { path = "../aplicacion" }
 brainhud-infraestructura = { path = "../infraestructura" }
+ignore.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+notify = "8"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }

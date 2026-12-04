@@ -9,3 +9,5 @@
 /bin/compilar.log
 bin/*.viejo
 bin/*.hud
+bin/*.anterior*
+bin/*.viejo*

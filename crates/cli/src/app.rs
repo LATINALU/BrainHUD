@@ -148,9 +148,20 @@ impl App {
         if self.edad_indice().is_some_and(|e| e < max_edad) || Cerrojo::ocupado(&self.datos) {
             return;
         }
+        Self::en_fondo(&["indexar", "--silencioso"]);
+    }
+
+    /// Indexa y analiza los proyectos (una memoria por proyecto), en segundo plano.
+    pub fn indexar_y_analizar_en_fondo(&self) {
+        if !Cerrojo::ocupado(&self.datos) {
+            Self::en_fondo(&["indexar", "--silencioso", "--analizar"]);
+        }
+    }
+
+    fn en_fondo(args: &[&str]) {
         let Ok(exe) = std::env::current_exe() else { return };
         let mut cmd = std::process::Command::new(exe);
-        cmd.args(["indexar", "--silencioso"])
+        cmd.args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

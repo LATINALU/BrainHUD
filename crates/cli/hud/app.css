@@ -140,6 +140,8 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .dias-pie { display: flex; justify-content: space-between; color: var(--texto-3); font-size: 10px; margin-bottom: 6px; }
 .desglose { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; font-size: 12px; color: var(--texto-2); margin-bottom: 6px; }
 .desglose b { font-weight: 500; color: var(--texto); font-variant-numeric: tabular-nums; text-align: right; }
+.opcion { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; color: var(--texto); font-size: 12.5px; }
+.opcion small { display: block; color: var(--texto-3); font-size: 11px; margin-top: 2px; }
 .sev-peligro { color: var(--peligro); }
 .sev-aviso { color: var(--aviso); }
 .sev-revisar { color: var(--cian); }
@@ -218,6 +220,19 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .ia-flujo .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d6f4ff; }
 .ia-flujo .t em { font-style: normal; color: var(--col); letter-spacing: 0.6px; }
 .ia-flujo li.viejo { opacity: 0.55; }
+.ia-agentes { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow-y: auto; flex: none; }
+.ia-agente { border: 1px solid rgba(80, 220, 255, 0.14); border-left: 3px solid var(--col, #5fb8cc); background: rgba(10, 30, 48, 0.35); padding: 4px 6px; }
+.ia-agente .fila1 { display: flex; align-items: center; gap: 6px; }
+.ia-agente .fila1 b { font-size: 11.5px; letter-spacing: 1px; color: #eafcff; text-transform: uppercase; }
+.ia-agente .fila1 small { margin-left: auto; font-size: 9.5px; color: rgba(160, 210, 225, 0.6); }
+.ia-agente .punto { width: 7px; height: 7px; border-radius: 50%; background: var(--col, #5fb8cc); opacity: 0.5; }
+.ia-agente.activo .punto { opacity: 1; box-shadow: 0 0 8px var(--col); animation: latir 0.9s ease-in-out infinite; }
+.ia-agente.conectado .punto { opacity: 0.9; }
+.ia-agente .fila2 { display: grid; grid-template-columns: 92px 1fr; gap: 6px; align-items: center; margin-top: 2px; }
+.escenario .hud-lado canvas.ia-mini { position: static; inset: auto; display: block; width: 92px; height: 18px; }
+.ia-agente .cifras { font-size: 9.5px; color: rgba(190, 230, 245, 0.75); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-agente .cifras i { font-style: normal; color: var(--col); }
+.ia-flujo .quien { color: #ffd43b; font-size: 9.5px; letter-spacing: 0.4px; }
 @media (max-width: 1500px) { .hud-lado { width: 250px; } }
 
 /* Centro */
@@ -358,3 +373,29 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .regla { margin: 6px 0 8px 18px; padding: 0; }
 .regla li { margin: 4px 0; }
 .fila.evento { cursor: default; }
+
+/* Holograma 3D de anatomy: una ventana sobre el cerebro (se abre sola con cada modelo nuevo, o con «Holo 3D»). */
+.holo-grande { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: rgba(1, 6, 12, 0.55); backdrop-filter: blur(2px); }
+.holo-grande[hidden] { display: none; }
+.holo-grande-marco { position: relative; width: min(1100px, 74%); height: min(780px, 88%); display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  background: linear-gradient(180deg, rgba(4, 14, 26, 0.92), rgba(3, 9, 18, 0.84)); border: 1px solid rgba(80, 220, 255, 0.35);
+  font-family: var(--mono); font-size: 11px; color: #cdeffa; }
+.holo-grande-marco::before, .holo-grande-marco::after { content: ''; position: absolute; width: 22px; height: 22px; border: 1px solid rgba(80, 220, 255, 0.85); }
+.holo-grande-marco::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+.holo-grande-marco::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+.holo-grande-marco .hud-rotulo button { background: none; border: 0; color: #9be9ff; font: inherit; cursor: pointer; }
+.holo-barra { display: grid; grid-template-columns: minmax(160px, 260px) 1fr auto; gap: 6px; }
+.holo-lista, .holo-barra input { min-width: 0; background: rgba(6, 20, 34, 0.85); color: #dff7ff; border: 1px solid rgba(80, 220, 255, 0.25); font: inherit; font-size: 11px; padding: 3px 6px; }
+.holo-barra button { background: rgba(10, 34, 52, 0.75); color: #9be9ff; border: 1px solid rgba(80, 220, 255, 0.4); font: inherit; font-size: 10px; letter-spacing: 1px; padding: 3px 10px; cursor: pointer; }
+.holo-barra button:hover { background: rgba(34, 140, 180, 0.35); color: #eafcff; }
+.holo-vista-caja { position: relative; flex: 1; min-height: 0; border: 1px solid rgba(80, 220, 255, 0.3); background: #0b0b0b; overflow: hidden; }
+.holo-vista-caja iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #0b0b0b; }
+/* Rejilla de holograma: fija y tenue, sin destellos; no tapa los clics de la figura. */
+.holo-rejilla { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen;
+  background:
+    repeating-linear-gradient(0deg, rgba(80, 220, 255, 0.045) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, transparent 58%, rgba(34, 211, 238, 0.14) 100%);
+  box-shadow: inset 0 0 0 1px rgba(80, 220, 255, 0.22), inset 0 0 24px rgba(34, 211, 238, 0.12); }
+.holo-vacio { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: rgba(170, 225, 240, 0.7); }
+.holo-nota { min-height: 13px; font-size: 10px; color: rgba(150, 210, 225, 0.65); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#holo-cuenta { opacity: 0.7; font-size: 0.85em; }

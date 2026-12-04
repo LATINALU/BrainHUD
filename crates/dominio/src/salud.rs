@@ -75,10 +75,23 @@ pub fn revisar(notas: &[Nota]) -> Vec<Problema> {
                     mensaje: "la descripción es muy corta para decidir si leerla".into(),
                 });
             }
-            match indices.get(n.carpeta()) {
+            // El índice más cercano: el de su carpeta o, si no hay, el de una carpeta de arriba (las notas
+            // que anexan los editores viven en `agentes/<editor>/` y se listan en `agentes/MEMORY.md`).
+            let mut carpeta = n.carpeta();
+            let mut ind_cercano = indices.get(carpeta);
+            while ind_cercano.is_none() {
+                match carpeta.rfind('/') {
+                    Some(i) if i > 0 => {
+                        carpeta = &carpeta[..i];
+                        ind_cercano = indices.get(carpeta);
+                    }
+                    _ => break,
+                }
+            }
+            match ind_cercano {
                 Some(ind)
                     if !ind.enlaces.iter().any(|e| {
-                        let e = clave_suelta(e);
+                        let e = clave_suelta(e.rsplit('/').next().unwrap_or(e));
                         e == clave_suelta(&n.clave()) || e == clave_suelta(&n.nombre)
                     }) =>
                 {
@@ -241,6 +254,12 @@ mod pruebas {
         let notas = vec![
             nota("/m/memory/MEMORY.md", TipoNota::Indice, "- [A](mi_nota.md)", &["mi_nota"]),
             nota("/m/memory/mi_nota.md", TipoNota::Proyecto, "ver [[mi-nota]]", &["mi-nota"]),
+        ];
+        assert!(revisar(&notas).is_empty(), "{:?}", revisar(&notas));
+        // Un índice de la carpeta de arriba cubre las subcarpetas.
+        let notas = vec![
+            nota("/m/memory/agentes/MEMORY.md", TipoNota::Indice, "- [x](devin/ficha.md)", &["devin/ficha"]),
+            nota("/m/memory/agentes/devin/ficha.md", TipoNota::Proyecto, "", &[]),
         ];
         assert!(revisar(&notas).is_empty(), "{:?}", revisar(&notas));
     }

@@ -37,6 +37,8 @@ pub struct Config {
     pub carpetas_de_claude: bool,
     /// La regla del núcleo: BrainHUD va antes que cualquier skill (hook de inicio y PreToolUse de Skill).
     pub regla_nucleo: bool,
+    /// Abrir el HUD (el cerebro en vivo) al iniciar cualquier editor de IA. `brainhud abrir-hud off` lo apaga.
+    pub abrir_hud: bool,
     /// Lo que la persona permitió leer. `None` = todavía no se le preguntó: no se lee nada suyo.
     pub permiso: Option<crate::permiso::Permiso>,
 }
@@ -58,6 +60,7 @@ impl Default for Config {
             carpetas_de_claude: true,
             regla_nucleo: true,
             permiso: None,
+            abrir_hud: true,
         }
     }
 }
@@ -139,12 +142,26 @@ fn escritorio_xdg(casa: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(v))
 }
 
-/// `%USERPROFILE%` o `$HOME`.
+/// `%USERPROFILE%` o `$HOME`. Si el proceso corre con el entorno filtrado (algunos agentes lanzan
+/// los servidores MCP sin esas variables), se le pregunta al sistema: `HOMEDRIVE`+`HOMEPATH` o el
+/// perfil del usuario. Nunca la carpeta actual: eso creaba un cerebro vacío donde el agente trabajaba.
 pub fn carpeta_personal() -> PathBuf {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+    if let Some(p) = var("USERPROFILE").or_else(|| var("HOME")) {
+        return PathBuf::from(p);
+    }
+    if let (Some(d), Some(p)) = (var("HOMEDRIVE"), var("HOMEPATH")) {
+        let mut s = d;
+        s.push(p);
+        return PathBuf::from(s);
+    }
+    // El sistema operativo (en Windows, el perfil del usuario dueño del proceso).
+    #[allow(deprecated)]
+    if let Some(p) = std::env::home_dir().filter(|p| !p.as_os_str().is_empty()) {
+        return p;
+    }
+    // Último recurso: la carpeta de AppData (o del ejecutable) antes que la carpeta actual.
+    var("APPDATA").map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// `~/.claude`, o `CLAUDE_CONFIG_DIR` si está puesto.

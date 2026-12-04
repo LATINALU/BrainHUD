@@ -184,3 +184,105 @@ pub fn sesion(app: &App, proyectos: &[ResumenProyecto], pedida: Option<&str>) ->
         },
     }))
 }
+
+/// Uso por editor de IA: Claude y cualquier otro (Windsurf, Devin, NodeCode…), para el panel derecho.
+pub fn agentes(app: &App, proyectos: &[ResumenProyecto]) -> anyhow::Result<Value> {
+    use brainhud_dominio::actividad::TipoActividad;
+    let ahora = app.ahora();
+    let desde = ahora - 24 * 3600;
+    let d = |e: brainhud_dominio::ErrorDominio| anyhow::anyhow!("{e}");
+    // Editor de una sesión: `agente:a+b` cuenta para a y para b; las demás son Claude Code.
+    let quienes = |sesion: &str| -> Vec<String> {
+        match sesion.strip_prefix("agente:") {
+            Some(x) => x.split('+').map(str::to_string).collect(),
+            None if sesion == "sin-sesion" || sesion == "mcp" => Vec::new(),
+            None => vec!["claude".into()],
+        }
+    };
+    #[derive(Default)]
+    struct Uso {
+        ultimo: i64,
+        creados: usize,
+        editados: usize,
+        leidos: usize,
+        consultas: usize,
+        anexados: usize,
+        serie: Vec<u32>,
+        proyectos: HashMap<String, usize>,
+        compartido: bool,
+    }
+    let mut por: HashMap<String, Uso> = HashMap::new();
+    let minuto = |t: i64| ((ahora - t) / 60) as usize;
+    for (_, t) in app.almacen.toques_recientes(0, desde, 50_000).map_err(d)? {
+        let qs = quienes(&t.sesion);
+        let compartido = qs.len() > 1;
+        for q in qs {
+            let u = por.entry(q).or_default();
+            u.ultimo = u.ultimo.max(t.cuando);
+            u.compartido |= compartido;
+            match t.accion {
+                Accion::Crear => u.creados += 1,
+                Accion::Editar => u.editados += 1,
+                Accion::Leer => u.leidos += 1,
+            }
+            if let Some(p) = proyecto_de_ruta(proyectos, &t.ruta) {
+                *u.proyectos.entry(p).or_insert(0) += 1;
+            }
+            if u.serie.is_empty() {
+                u.serie = vec![0; 30];
+            }
+            if minuto(t.cuando) < 30 {
+                u.serie[29 - minuto(t.cuando)] += 1;
+            }
+        }
+    }
+    for (_, a) in app.almacen.actividad_reciente(0, desde, 20_000).map_err(d)? {
+        for q in quienes(&a.sesion) {
+            let u = por.entry(q).or_default();
+            u.ultimo = u.ultimo.max(a.cuando);
+            match a.tipo {
+                TipoActividad::Nucleo => u.consultas += 1,
+                TipoActividad::Recordar if a.detalle.starts_with("anexó") => u.anexados += 1,
+                _ => {}
+            }
+            if u.serie.is_empty() {
+                u.serie = vec![0; 30];
+            }
+            if minuto(a.cuando) < 30 {
+                u.serie[29 - minuto(a.cuando)] += 1;
+            }
+        }
+    }
+    // Conectados ahora: los vigías que siguen latiendo (un servidor MCP abierto por ese editor).
+    let vigias: HashMap<String, Value> = std::fs::read_to_string(app.datos.join("vigias.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut conectados: HashMap<String, usize> = HashMap::new();
+    for v in vigias.values() {
+        if v.get("latido").and_then(|x| x.as_i64()).is_some_and(|t| ahora - t < 45) {
+            if let Some(c) = v.get("cliente").and_then(|c| c.as_str()) {
+                *conectados.entry(c.to_string()).or_insert(0) += 1;
+                por.entry(c.to_string()).or_default();
+            }
+        }
+    }
+    let mut lista: Vec<Value> = por
+        .into_iter()
+        .map(|(nombre, u)| {
+            let principal = u.proyectos.iter().max_by_key(|(_, n)| **n).map(|(p, _)| p.clone());
+            let conectado = conectados.contains_key(&nombre) || (nombre == "claude" && ahora - u.ultimo < 120);
+            json!({
+                "nombre": nombre,
+                "ultimo": if u.ultimo > 0 { Some(u.ultimo) } else { None },
+                "activo": ahora - u.ultimo < 90,
+                "conectado": conectado,
+                "creados": u.creados, "editados": u.editados, "leidos": u.leidos,
+                "consultas": u.consultas, "anexados": u.anexados,
+                "proyecto": principal,
+                "compartido": u.compartido,
+                "serie": if u.serie.is_empty() { vec![0; 30] } else { u.serie },
+            })
+        })
+        .collect();
+    // Claude primero (es el que está instalado de base); después, por actividad.
+    lista.sort_by_key(|v| (v["nombre"] != "claude", std::cmp::Reverse(v["ultimo"].as_i64().unwrap_or(0))));
+    Ok(json!({"ahora": ahora, "agentes": lista}))
+}
