@@ -499,7 +499,7 @@ mod pruebas {
         let f = Forma::para(430);
         let g = geometria(&f);
         // Ningún vértice se dispara lejos del cerebro (la mesa va aparte).
-        for v in g.corteza.chunks_exact(POR_VERTICE) {
+        for v in g.corteza.as_chunks::<POR_VERTICE>().0 {
             assert!(f64::from(v[0].abs()) <= f.bx * 1.2 && f64::from(v[1].abs()) <= f.by * 1.5 && f64::from(v[2].abs()) <= f.bz * 1.15, "{v:?}");
         }
         // Y los nodos caben adentro: el centro de cada hemisferio es volumen útil, la cisura no.
