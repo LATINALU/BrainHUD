@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
+use brainhud_dominio::anatomia::Forma;
+use brainhud_dominio::disposicion::{disponer, Clase, Cuerpo, Lazo};
 use brainhud_dominio::nota::{Nota, TipoNota};
 use brainhud_dominio::parecidas::{Comparador, Parentesco};
 use brainhud_dominio::proyecto::ResumenProyecto;
@@ -54,6 +56,10 @@ pub struct Nodo {
     pub grupo: String,
     /// Tamaño relativo (1 = normal).
     pub peso: f64,
+    /// Su lugar en el cerebro (lo calcula `dominio::disposicion`; el HUD solo lo dibuja).
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +74,8 @@ pub struct Arista {
 pub struct Mapa {
     pub nodos: Vec<Nodo>,
     pub aristas: Vec<Arista>,
+    /// La forma del cerebro con la que se dispusieron los nodos (crece con la cantidad).
+    pub forma: Forma,
 }
 
 pub fn id_proyecto(id: &str) -> String {
@@ -121,6 +129,9 @@ impl<'a, A: Almacen + ?Sized> ArmarMapa<'a, A> {
                 proyecto: Some(p.proyecto.id.clone()),
                 grupo: p.proyecto.id.clone(),
                 peso: 1.5 + (p.simbolos as f64 + 1.0).log10(),
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
             });
         }
 
@@ -166,6 +177,9 @@ impl<'a, A: Almacen + ?Sized> ArmarMapa<'a, A> {
                 proyecto: n.proyecto.clone(),
                 grupo: grupo_de_nota(n),
                 peso: base + (ent + 1.0).ln() * 0.5,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
             });
             if let Some(p) = &n.proyecto {
                 let pid = id_proyecto(p);
@@ -233,7 +247,52 @@ impl<'a, A: Almacen + ?Sized> ArmarMapa<'a, A> {
                 aristas.push(Arista { a: l.a, b: l.b, clase: ClaseArista::Aprendido, peso: l.peso });
             }
         }
-        Ok(Mapa { nodos, aristas })
+        let forma = Forma::para(nodos.len());
+        disponer_nodos(&forma, &mut nodos, &aristas);
+        Ok(Mapa { nodos, aristas, forma })
+    }
+}
+
+/// Calcula y anota el lugar de cada nodo dentro del cerebro.
+fn disponer_nodos(forma: &Forma, nodos: &mut [Nodo], aristas: &[Arista]) {
+    let indice: HashMap<&str, usize> = nodos.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    let lazos: Vec<Lazo> = aristas
+        .iter()
+        .filter_map(|a| {
+            // «Pertenece» ya lo resuelve la estructura; «habla» cruza de hemisferio y no acerca.
+            let fuerza = match a.clase {
+                ClaseArista::Enlace => 1.0,
+                ClaseArista::Aprendido => (a.peso / 3.0).clamp(0.2, 1.0),
+                ClaseArista::Parecida => (a.peso * 0.6).clamp(0.2, 0.6),
+                ClaseArista::Pertenece | ClaseArista::Habla => return None,
+            };
+            Some(Lazo { a: *indice.get(a.a.as_str())?, b: *indice.get(a.b.as_str())?, fuerza })
+        })
+        .collect();
+    // De qué proyecto habla cada nota de memoria (la arista «habla»): irá enfrente de él.
+    let habla: HashMap<&str, &str> = aristas
+        .iter()
+        .filter(|a| a.clase == ClaseArista::Habla)
+        .filter_map(|a| Some((a.a.as_str(), nodos[*indice.get(a.b.as_str())?].proyecto.as_deref()?)))
+        .collect();
+    let cuerpos: Vec<Cuerpo<'_>> = nodos
+        .iter()
+        .map(|n| Cuerpo {
+            id: &n.id,
+            clase: match n.clase {
+                ClaseNodo::Proyecto => Clase::Proyecto,
+                ClaseNodo::Nota => Clase::Nota,
+                ClaseNodo::Archivo => Clase::Archivo,
+            },
+            proyecto: n.proyecto.as_deref(),
+            grupo: &n.grupo,
+            habla_de: habla.get(n.id.as_str()).copied(),
+            peso: n.peso,
+        })
+        .collect();
+    let posiciones = disponer(forma, &cuerpos, &lazos);
+    for (n, p) in nodos.iter_mut().zip(posiciones) {
+        (n.x, n.y, n.z) = (p[0] as f32, p[1] as f32, p[2] as f32);
     }
 }
 
@@ -250,6 +309,9 @@ pub fn nodo_archivo(ruta: &str, proyecto: &str) -> Nodo {
         proyecto: Some(proyecto.to_string()),
         grupo: proyecto.to_string(),
         peso: 0.7,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
     }
 }
 

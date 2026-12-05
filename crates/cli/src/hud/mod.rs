@@ -18,6 +18,7 @@ use serde_json::json;
 
 use brainhud_aplicacion::codigo::BuscarCodigo;
 use brainhud_aplicacion::mapa::{proyecto_de_ruta, ArmarMapa};
+use brainhud_dominio::anatomia::{geometria, Forma};
 use brainhud_aplicacion::proyectos::Proyectos;
 use brainhud_aplicacion::parecidas::Parecidas;
 use brainhud_aplicacion::salud::RevisarSalud;
@@ -62,9 +63,27 @@ struct Estado {
     pestanas: AtomicUsize,
     ultima: Mutex<Instant>,
     proyectos: Mutex<(Instant, Vec<ResumenProyecto>)>,
+    /// La geometría del cerebro ya empaquetada, por escala (armarla cuesta; se pide en cada carga).
+    geometria: Mutex<Option<(f64, std::sync::Arc<Vec<u8>>)>>,
+    /// El último mapa armado (cuesta: notas parecidas y disposición). Vale unos segundos: la página
+    /// lo pide dos veces seguidas al cargar (la forma y el mapa).
+    mapa: Mutex<Option<(Instant, std::sync::Arc<brainhud_aplicacion::mapa::Mapa>)>>,
 }
 
 impl Estado {
+    /// El mapa del cerebro, armado ahora o hace menos de 5 segundos.
+    fn mapa(&self, app: &App) -> anyhow::Result<std::sync::Arc<brainhud_aplicacion::mapa::Mapa>> {
+        let mut m = self.mapa.lock().unwrap_or_else(|x| x.into_inner());
+        if let Some((cuando, mapa)) = m.as_ref() {
+            if cuando.elapsed() < Duration::from_secs(5) {
+                return Ok(mapa.clone());
+            }
+        }
+        let mapa = std::sync::Arc::new(ArmarMapa { almacen: &app.almacen, ahora: app.ahora() }.ejecutar().map_err(|e| anyhow::anyhow!("{e}"))?);
+        *m = Some((Instant::now(), mapa.clone()));
+        Ok(mapa)
+    }
+
     fn tocar(&self) {
         *self.ultima.lock().unwrap() = Instant::now();
     }
@@ -261,6 +280,8 @@ pub fn servir(app: App, puerto: Option<u16>, navegador: bool, quedarse: bool, fo
         pestanas: AtomicUsize::new(0),
         ultima: Mutex::new(Instant::now()),
         proyectos: Mutex::new((Instant::now(), Vec::new())),
+geometria: Mutex::new(None),
+        mapa: Mutex::new(None),
     });
     if navegador {
         abrir_navegador(&direccion);
@@ -322,6 +343,38 @@ fn atender(e: &Estado, mut s: TcpStream) -> std::io::Result<()> {
         }
         ("GET", "/app.js") => http::responder(&mut s, 200, "text/javascript; charset=utf-8", APP_JS.as_bytes(), &[]),
         ("GET", "/cerebro3d.js") => http::responder(&mut s, 200, "text/javascript; charset=utf-8", CEREBRO3D_JS.as_bytes(), &[]),
+        // La forma del cerebro para el mapa de ahora (crece con los nodos), antes que el resto del HUD.
+        ("GET", "/forma.js") => {
+            let forma = if autorizado {
+                let app = e.app.lock().unwrap_or_else(|x| x.into_inner());
+                e.mapa(&app).map(|m| m.forma.clone()).ok()
+            } else {
+                None
+            };
+            let forma = forma.unwrap_or_else(|| Forma::para(0));
+            let js = format!("const BRAINHUD_FORMA = {};
+", serde_json::to_string(&forma).unwrap_or_else(|_| "null".into()));
+            http::responder(&mut s, 200, "text/javascript; charset=utf-8", js.as_bytes(), &[("Cache-Control", "no-store".into())])
+        }
+        // La geometría fija (corteza, cerebelo, mesa…) como números listos para la tarjeta gráfica.
+        ("GET", "/geometria.bin") => {
+            if !autorizado {
+                return http::error(&mut s, 401, "falta la clave");
+            }
+            let escala = p.param("escala").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(1.15).clamp(1.0, 2.0);
+            let bytes = {
+                let mut g = e.geometria.lock().unwrap_or_else(|x| x.into_inner());
+                match g.as_ref() {
+                    Some((esc, b)) if *esc == escala => b.clone(),
+                    _ => {
+                        let b = std::sync::Arc::new(geometria(&Forma::con_escala(escala)).empaquetar());
+                        *g = Some((escala, b.clone()));
+                        b
+                    }
+                }
+            };
+            http::responder(&mut s, 200, "application/octet-stream", &bytes, &[])
+        }
         ("GET", "/app.css") => http::responder(&mut s, 200, "text/css; charset=utf-8", APP_CSS.as_bytes(), &[]),
         ("GET", "/icono.svg") => http::responder(&mut s, 200, "image/svg+xml", ICONO.as_bytes(), &[]),
         (_, r) if r.starts_with("/api/") => {
@@ -401,7 +454,7 @@ fn api(e: &Estado, app: &App, p: &Pedido, ruta: &str) -> Result<Option<serde_jso
                 "permiso": brainhud_infraestructura::config::Config::cargar(&app.datos).permiso().concedido,
             })
         }
-        ("GET", "/api/mapa") => serde_json::to_value(ArmarMapa { almacen: &app.almacen, ahora }.ejecutar().map_err(d)?)?,
+        ("GET", "/api/mapa") => serde_json::to_value(&*e.mapa(app)?)?,
         ("GET", "/api/nota") => {
             let r = requerido(p, "ruta")?;
             let Some(n) = app.almacen.nota(r).map_err(d)? else { return Ok(None) };

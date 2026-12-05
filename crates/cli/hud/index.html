@@ -26,6 +26,14 @@
   <div class="acciones">
     <button type="button" id="btn-indexar" title="Reindexar en segundo plano">Reindexar</button>
     <button type="button" id="btn-encuadrar" title="Encuadrar (tecla F)">Encuadrar</button>
+    <span class="ver" role="group" aria-label="Mostrar u ocultar apartados">
+      <button type="button" class="ver-btn" data-ver="lateral" aria-pressed="true" title="Lista de proyectos, rendimiento y salud (tecla 1)">Lista</button>
+      <button type="button" class="ver-btn" data-ver="proyecto" aria-pressed="true" title="Panel «Proyecto en curso» (tecla 2)">Proyecto</button>
+      <button type="button" class="ver-btn" data-ver="ia" aria-pressed="true" title="Panel «IA · Control neural» (tecla 3)">IA</button>
+      <button type="button" class="ver-btn" data-ver="rio" aria-pressed="true" title="Línea de tiempo «En vivo» (tecla 4)">En vivo</button>
+      <button type="button" class="ver-btn" data-ver="leyenda" aria-pressed="true" title="Qué significa cada forma, color y línea (tecla 5)">Leyenda</button>
+      <button type="button" class="ver-btn" data-ver="solo" aria-pressed="false" title="Solo el cerebro: oculta todo lo demás (tecla 0)">Solo cerebro</button>
+    </span>
     <button type="button" id="btn-tema" title="Tema claro/oscuro" aria-label="Cambiar tema">◐</button>
   </div>
 </header>
@@ -76,6 +84,7 @@
     <div class="escenario">
       <canvas id="escena" aria-hidden="true"></canvas>
       <canvas id="lienzo" aria-label="Mapa 3D de la memoria y el código"></canvas>
+      <section class="ley" id="ley-mapa" aria-label="Leyenda del mapa" hidden></section>
       <section class="hud-lado izq" id="lado-proyecto" aria-label="Proyecto en curso" hidden>
         <div class="hud-rotulo"><span>PROYECTO EN CURSO</span><span id="lp-sesion"></span></div>
         <div class="lp-nombre" id="lp-nombre">—</div>
@@ -116,6 +125,7 @@
     <div class="panel-scroll" id="panel-cuerpo"></div>
   </aside>
 </main>
+<script src="/forma.js"></script>
 <script src="/cerebro3d.js"></script>
 <script src="/app.js"></script>
 </body>

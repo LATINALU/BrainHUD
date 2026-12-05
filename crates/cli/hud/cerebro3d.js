@@ -11,89 +11,13 @@
 'use strict';
 
 const Cerebro3D = (() => {
-  // ---------- forma del cerebro (unidades del mundo) ----------
-  const BX = 560; // medio ancho total (los dos hemisferios)
-  const BY = 430; // medio alto
-  const BZ = 680; // medio largo (frente = +z)
-  const SEP = 14; // media cisura
-  const RX = BX / 2;
+  // ---------- forma del cerebro ----------
+  // La calcula el servidor (Rust, `dominio/anatomia.rs`) según cuántos nodos hay y llega en /forma.js;
+  // la geometría fija (corteza, cerebelo, mesa) llega ya armada en /geometria.bin.
+  const { BX, BY, BZ, SEP, RX } = BRAINHUD_FORMA;
+  const CEREBELO = { color: [1.0, 0.62, 0.24], lobulos: BRAINHUD_FORMA.cerebelo };
   const centroHemi = (s) => [s * (RX + SEP), 0, 0];
 
-  /** Punto de la corteza del hemisferio s en la dirección d (unitaria) desde su centro. */
-  function superficie(s, d) {
-    const c = centroHemi(s);
-    let dx = d[0];
-    // Cara medial plana (la que mira a la cisura).
-    if (dx * s < 0) dx = Math.sign(dx) * Math.pow(Math.abs(dx), 0.45);
-    const abajo = d[1] < 0 ? 0.7 : 1;
-    // Más alto atrás que adelante (lóbulo frontal más bajo).
-    const alto = BY * abajo * (1 - 0.1 * Math.max(0, d[2]));
-    return [c[0] + dx * RX, c[1] + d[1] * alto, c[2] + d[2] * BZ];
-  }
-
-  function normalElipsoide(s, p) {
-    const c = centroHemi(s);
-    const n = [(p[0] - c[0]) / (RX * RX), (p[1] - c[1]) / (BY * BY), (p[2] - c[2]) / (BZ * BZ)];
-    const l = Math.hypot(n[0], n[1], n[2]) || 1;
-    return [n[0] / l, n[1] / l, n[2] / l];
-  }
-
-  // ---------- ruido (determinista: el cerebro sale igual cada vez) ----------
-  function hash3(x, y, z) {
-    let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1440662683)) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-  }
-  function ruido(x, y, z) {
-    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-    const fx = x - xi, fy = y - yi, fz = z - zi;
-    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
-    const l = (a, b, t) => a + (b - a) * t;
-    const h = (i, j, k) => hash3(xi + i, yi + j, zi + k);
-    return l(
-      l(l(h(0, 0, 0), h(1, 0, 0), u), l(h(0, 1, 0), h(1, 1, 0), u), v),
-      l(l(h(0, 0, 1), h(1, 0, 1), u), l(h(0, 1, 1), h(1, 1, 1), u), v), w);
-  }
-  const campo = (p) => {
-    const f = 1 / 150;
-    return ruido(p[0] * f, p[1] * f, p[2] * f) * 0.7 + ruido(p[0] * f * 2.3 + 7, p[1] * f * 2.3, p[2] * f * 2.3) * 0.3;
-  };
-  let semilla = 1234567;
-  const azar = () => { semilla = (Math.imul(semilla, 1664525) + 1013904223) >>> 0; return semilla / 4294967296; };
-  const dirAzar = () => {
-    const z = azar() * 2 - 1, a = azar() * Math.PI * 2, r = Math.sqrt(1 - z * z);
-    return [r * Math.cos(a), z, r * Math.sin(a)];
-  };
-  const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
-  // ---------- geometría fija ----------
-  /** Junta líneas como pares de vértices: pos(3) color(4) normal(3). */
-  function Lineas() {
-    const v = [];
-    return {
-      v,
-      seg(a, b, col, alfa, na, nb) {
-        na = na || [0, 0, 0]; nb = nb || na;
-        v.push(a[0], a[1], a[2], col[0], col[1], col[2], alfa, na[0], na[1], na[2]);
-        v.push(b[0], b[1], b[2], col[0], col[1], col[2], alfa, nb[0], nb[1], nb[2]);
-      },
-      tira(puntos, col, alfa, normales, cerrar) {
-        for (let i = 0; i + 1 < puntos.length; i++) this.seg(puntos[i], puntos[i + 1], col, typeof alfa === 'function' ? alfa(i) : alfa, normales && normales[i], normales && normales[i + 1]);
-        if (cerrar && puntos.length > 2) this.seg(puntos[puntos.length - 1], puntos[0], col, typeof alfa === 'function' ? alfa(0) : alfa, normales && normales[puntos.length - 1], normales && normales[0]);
-      },
-    };
-  }
-
-  /** El cerebelo: dos lóbulos (izquierdo = skills propias, derecho = externas) y el vermis. */
-  const CEREBELO = {
-    color: [1.0, 0.62, 0.24],
-    lobulos: [
-      { lado: -1, c: [-BX * 0.25, -BY * 0.95, -BZ * 0.22], r: [BX * 0.27, BY * 0.24, BZ * 0.27] },
-      { lado: 1, c: [BX * 0.25, -BY * 0.95, -BZ * 0.22], r: [BX * 0.27, BY * 0.24, BZ * 0.27] },
-      { lado: 0, vermis: true, c: [0, -BY * 0.93, -BZ * 0.22], r: [BX * 0.06, BY * 0.23, BZ * 0.25] },
-    ],
-  };
   /** Punto sobre la superficie del lóbulo `lado` (-1/1) para el elemento i de n (repartidos en espiral). */
   function puntoCerebelo(lado, i, n) {
     const lob = CEREBELO.lobulos.find((l) => l.lado === lado);
@@ -107,122 +31,11 @@ const Cerebro3D = (() => {
     return [lob.c[0] + (d[0] / m) * lob.r[0] * 1.06, lob.c[1] + (d[1] / m) * lob.r[1] * 1.06, lob.c[2] + (d[2] / m) * lob.r[2] * 1.06];
   }
 
-  const MEMORIA = [0.30, 0.42, 1.0];
-  const CODIGO = [0.02, 0.75, 0.95];
-
-  /** La cara medial se ve de canto y se suma consigo misma: se apaga cerca de la cisura. */
-  const lateral = (p) => { const t = Math.min(1, Math.max(0, (Math.abs(p[0]) - SEP) / (RX * 0.7))); return 0.08 + 0.92 * t * t * (3 - 2 * t); };
-
-  function armarCorteza() {
-    semilla = 1234567;
-    const L = Lineas();
-    for (const s of [-1, 1]) {
-      const col = s < 0 ? MEMORIA : CODIGO;
-      // Circunvoluciones: siguen las isolíneas del ruido sobre la superficie.
-      for (let k = 0; k < 230; k++) {
-        let d = dirAzar();
-        let p = superficie(s, d);
-        const pts = [p], nrm = [normalElipsoide(s, p)];
-        for (let i = 0; i < 46; i++) {
-          const e = 2.5;
-          const g = [
-            campo([p[0] + e, p[1], p[2]]) - campo([p[0] - e, p[1], p[2]]),
-            campo([p[0], p[1] + e, p[2]]) - campo([p[0], p[1] - e, p[2]]),
-            campo([p[0], p[1], p[2] + e]) - campo([p[0], p[1], p[2] - e]),
-          ];
-          const n = nrm[nrm.length - 1];
-          const t = norm(cruz(n, g));
-          const q = [p[0] + t[0] * 20, p[1] + t[1] * 20, p[2] + t[2] * 20];
-          const c = centroHemi(s);
-          d = norm([(q[0] - c[0]) / RX, (q[1] - c[1]) / BY, (q[2] - c[2]) / BZ]);
-          p = superficie(s, d);
-          pts.push(p);
-          nrm.push(normalElipsoide(s, p));
-        }
-        const brillo = 0.1 + azar() * 0.16;
-        L.tira(pts, col, (i) => brillo * Math.sin((i / 46) * Math.PI) ** 0.5 * lateral(pts[i]), nrm);
-      }
-      // Cortes horizontales, como en una resonancia.
-      for (let k = -4; k <= 6; k++) {
-        const ty = k / 7.2;
-        const pts = [], nrm = [];
-        for (let i = 0; i <= 96; i++) {
-          const a = (i / 96) * Math.PI * 2;
-          const r = Math.sqrt(Math.max(0, 1 - ty * ty));
-          const d = norm([Math.cos(a) * r, ty, Math.sin(a) * r]);
-          const p = superficie(s, d);
-          pts.push(p); nrm.push(normalElipsoide(s, p));
-        }
-        L.tira(pts, col, (i) => 0.05 * lateral(pts[i]), nrm);
-      }
-    }
-    // Cerebelo: dos lóbulos y el vermis, abajo entre los hemisferios. Folias = láminas finas
-    // casi horizontales, con un leve ondulado; en ámbar, porque ahí viven las skills.
-    for (const lob of CEREBELO.lobulos) {
-      for (let k = -11; k <= 11; k++) {
-        const lat = (k / 12) * (Math.PI / 2);
-        const pts = [], nrm = [];
-        for (let i = 0; i <= 90; i++) {
-          const a = (i / 90) * Math.PI * 2;
-          const onda = 1 + 0.035 * Math.sin(a * 11 + k * 1.7);
-          const d = [Math.cos(lat) * Math.sin(a) * onda, Math.sin(lat), Math.cos(lat) * Math.cos(a) * onda];
-          pts.push([lob.c[0] + d[0] * lob.r[0], lob.c[1] + d[1] * lob.r[1], lob.c[2] + d[2] * lob.r[2]]);
-          nrm.push(norm([d[0] / lob.r[0], d[1] / lob.r[1], d[2] / lob.r[2]]));
-        }
-        L.tira(pts, CEREBELO.color, lob.vermis ? 0.13 : 0.2 * (1 - Math.abs(k) / 16), nrm);
-      }
-    }
-    // Tronco.
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const arriba = [Math.cos(a) * 75, -BY * 0.45, BZ * 0.08 + Math.sin(a) * 75];
-      const abajo = [Math.cos(a) * 52, -BY * 1.3, BZ * 0.12 + Math.sin(a) * 52];
-      L.seg(arriba, abajo, [0.2, 0.55, 1.0], 0.16, [Math.cos(a), 0, Math.sin(a)]);
-    }
-    return new Float32Array(L.v);
-  }
-
-  /** Mesa holográfica: anillos y rejilla polar bajo el cerebro. Cada grupo gira por su lado. */
-  function armarMesa() {
-    const y = -BY * 1.38;
-    const R = BZ * 1.22;
-    const cian = [0.1, 0.8, 1.0], ambar = [1.0, 0.55, 0.1];
-    const circ = (r, n, a0 = 0, a1 = Math.PI * 2) => {
-      const p = [];
-      for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; p.push([Math.cos(a) * r, y, Math.sin(a) * r]); }
-      return p;
-    };
-    const fija = Lineas();
-    for (let k = 1; k <= 4; k++) fija.tira(circ((R * k) / 4, 128), cian, 0.05 + (k === 4 ? 0.1 : 0));
-    for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * Math.PI * 2;
-      fija.seg([Math.cos(a) * R * 0.12, y, Math.sin(a) * R * 0.12], [Math.cos(a) * R, y, Math.sin(a) * R], cian, 0.05);
-    }
-    for (let k = 0; k < 360; k += 5) {
-      const a = (k * Math.PI) / 180, l = k % 30 === 0 ? 46 : 18;
-      fija.seg([Math.cos(a) * R, y, Math.sin(a) * R], [Math.cos(a) * (R + l), y, Math.sin(a) * (R + l)], cian, k % 30 === 0 ? 0.35 : 0.16);
-    }
-    const arcos = Lineas();
-    for (let k = 0; k < 3; k++) {
-      const a0 = (k / 3) * Math.PI * 2;
-      arcos.tira(circ(R * 1.1, 48, a0, a0 + 1.25), cian, 0.42);
-      arcos.tira(circ(R * 1.1 + 10, 20, a0 + 1.3, a0 + 1.6), ambar, 0.5);
-    }
-    const guiones = Lineas();
-    for (let k = 0; k < 72; k++) {
-      const a0 = (k / 72) * Math.PI * 2;
-      guiones.tira(circ(R * 0.78, 2, a0, a0 + 0.045), cian, 0.3);
-    }
-    // Giroscopio: un meridiano que envuelve el cerebro.
-    const giro = Lineas();
-    const pg = [];
-    for (let i = 0; i <= 160; i++) { const a = (i / 160) * Math.PI * 2; pg.push([0, Math.sin(a) * BZ * 1.12 - BY * 0.1, Math.cos(a) * BZ * 1.12]); }
-    giro.tira(pg, cian, (i) => 0.05 + 0.13 * Math.max(0, Math.sin(i / 8)));
-    return {
-      fija: new Float32Array(fija.v), arcos: new Float32Array(arcos.v),
-      guiones: new Float32Array(guiones.v), giro: new Float32Array(giro.v),
-    };
-  }
+  // Azar reproducible (para el polvo que flota).
+  let semilla = 1234567;
+  const azar = () => { semilla = (Math.imul(semilla, 1664525) + 1013904223) >>> 0; return semilla / 4294967296; };
+  const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
   // ---------- matrices (columnas, como GL) ----------
   function perspectiva(fovy, asp, cerca, lejos) {
@@ -457,6 +270,12 @@ const Cerebro3D = (() => {
       gl.bindVertexArray(null);
       return { vao, buf, n: datos ? datos.length / 10 : 0 };
     }
+    /** Sube datos nuevos a un VAO de líneas fijo. */
+    function llenar(v, datos) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, v.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, datos, gl.STATIC_DRAW);
+      v.n = datos.length / 10;
+    }
     function vaoSprites() {
       const vao = gl.createVertexArray(), buf = gl.createBuffer();
       gl.bindVertexArray(vao);
@@ -469,9 +288,9 @@ const Cerebro3D = (() => {
       return { vao, buf };
     }
 
-    const corteza = vaoLineas(armarCorteza());
-    const mesaDatos = armarMesa();
-    const mesa = Object.fromEntries(Object.entries(mesaDatos).map(([k, v]) => [k, vaoLineas(v)]));
+    // Vacíos hasta que llega la geometría del servidor (ver `geometria`).
+    const corteza = vaoLineas(null);
+    const mesa = { fija: vaoLineas(null), arcos: vaoLineas(null), guiones: vaoLineas(null), giro: vaoLineas(null) };
     const dinLineas = vaoLineas(null, true);
     const dinSprites = vaoSprites();
     const vaoVacio = gl.createVertexArray();
@@ -520,7 +339,7 @@ const Cerebro3D = (() => {
     }
 
     // Cámara orbital.
-    const cam = { yaw: -0.65, pitch: 0.3, dist: 2050, obj: [0, -40, 0], fov: (42 * Math.PI) / 180 };
+    const cam = { yaw: -1.0, pitch: 0.34, dist: 2050 * BRAINHUD_FORMA.escala, obj: [0, -40, 0], fov: (42 * Math.PI) / 180 };
     let VP = IDENT, ojo = [0, 0, 1], der = [1, 0, 0], arr = [0, 1, 0], escalaProy = 1, cssW = 1, cssH = 1;
 
     function actualizarCamara() {
@@ -576,6 +395,19 @@ const Cerebro3D = (() => {
 
     const escenaApi = {
       ok: true, cam, color, linea, sprite, proyectar, forma: { BX, BY, BZ, RX, SEP, centroHemi, CEREBELO, puntoCerebelo },
+      /** Recibe /geometria.bin: «BHG1», cantidad de secciones, sus largos y los números (f32). */
+      geometria(buffer) {
+        const dv = new DataView(buffer);
+        if (dv.getUint32(0, true) !== 0x31474842) throw new Error('geometría con formato desconocido');
+        const n = dv.getUint32(4, true);
+        let desde = 8 + n * 4;
+        const destinos = [corteza, mesa.fija, mesa.arcos, mesa.guiones, mesa.giro];
+        for (let i = 0; i < n && i < destinos.length; i++) {
+          const largo = dv.getUint32(8 + i * 4, true);
+          llenar(destinos[i], new Float32Array(buffer, desde, largo));
+          desde += largo * 4;
+        }
+      },
       get ojo() { return ojo; }, get der() { return der; }, get arr() { return arr; }, get escalaProy() { return escalaProy; },
       tamano(w, h, dpr) {
         cssW = Math.max(1, w); cssH = Math.max(1, h);

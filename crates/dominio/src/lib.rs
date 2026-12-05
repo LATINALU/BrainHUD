@@ -5,11 +5,13 @@
 //! puertos que la infraestructura implementa. No depende de disco, SQLite ni red.
 
 pub mod actividad;
+pub mod anatomia;
 pub mod aprendizaje;
 pub mod arquitectura;
 pub mod busqueda;
 pub mod citas;
 pub mod dependencias;
+pub mod disposicion;
 pub mod ecc;
 pub mod errores;
 pub mod git;

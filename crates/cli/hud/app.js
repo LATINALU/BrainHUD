@@ -135,8 +135,9 @@ function radio(n) {
 /** Tamaño del sprite en unidades del mundo (el núcleo ocupa ~30 %). */
 function tamNodo(n) {
   if (n.clase === 'proyecto') return 64 + n.peso * 13;
-  if (n.clase === 'archivo') return 30;
-  return 30 + n.peso * 11;
+  const k = E.escalaSat || 1;
+  if (n.clase === 'archivo') return 30 * k;
+  return (30 + n.peso * 11) * (n.tipo === 'indice' ? 1 : k);
 }
 
 const FORMA = Cerebro3D.forma;
@@ -145,121 +146,81 @@ const FORMA = Cerebro3D.forma;
 const NUCLEO = { id: 'nucleo', clase: 'nucleo', etiqueta: 'NÚCLEO', detalle: 'Por aquí pasa todo: memoria, código y skills.', x: 0, y: -FORMA.BY * 0.1, z: -FORMA.BZ * 0.05, peso: 3 };
 const PNUCLEO = [NUCLEO.x, NUCLEO.y, NUCLEO.z];
 
-function dentroDelHemisferio(s) {
-  const c = FORMA.centroHemi(s);
-  for (;;) {
-    const x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1;
-    if (x * x + y * y + z * z <= 1) return [c[0] + x * FORMA.RX * 0.75, y * FORMA.BY * 0.65, z * FORMA.BZ * 0.78];
-  }
-}
-
-function posicionInicial(n) {
-  const vecino = n._cerca && E.porId.get(n._cerca);
-  if (vecino) return [vecino.x + (Math.random() - 0.5) * 80, vecino.y + (Math.random() - 0.5) * 80, vecino.z + (Math.random() - 0.5) * 80];
-  return dentroDelHemisferio(lado(n));
+/** Lugar para un archivo que aparece en vivo (todavía no está en el mapa): alrededor de su proyecto. */
+function lugarJuntoA(p, i) {
+  const oro = Math.PI * (3 - Math.sqrt(5));
+  const y = 1 - 2 * (((i * 0.618034) % 1));
+  const r = Math.sqrt(Math.max(0, 1 - y * y)), a = oro * i, d = radio(p) * 4 + 46 + (i % 5) * 9;
+  return [p.x + Math.cos(a) * r * d, p.y + y * d * 0.8, p.z + Math.sin(a) * r * d];
 }
 
 async function cargarMapa() {
   const m = await api('/api/mapa');
+  // El cerebro crece por escalones con la cantidad de nodos: si cambió de escalón, se vuelve a cargar
+  // la página para traer la forma y la geometría nuevas.
+  if (m.forma && m.forma.escala !== BRAINHUD_FORMA.escala && !sessionStorage.getItem('bh-recarga-forma')) {
+    sessionStorage.setItem('bh-recarga-forma', '1');
+    location.reload();
+    return;
+  }
+  sessionStorage.removeItem('bh-recarga-forma');
   const previos = E.porId;
   const porId = new Map();
   for (const n of m.nodos) {
+    // El servidor ya calculó dónde va cada nodo (dominio/disposicion.rs): es su casa.
+    n.hx = n.x; n.hy = n.y; n.hz = n.z;
     const v = previos.get(n.id);
-    if (v) Object.assign(n, { x: v.x, y: v.y, z: v.z, vx: v.vx, vy: v.vy, vz: v.vz, fijo: v.fijo });
+    if (v) {
+      // Uno que ya estaba sigue donde se ve y viaja suave a su lugar (salvo que la persona lo haya fijado).
+      n.x = v.x; n.y = v.y; n.z = v.z; n.fijo = v.fijo;
+      // Lo encendido por el uso real sigue encendido aunque el mapa se recargue.
+      n._calor = v._calor;
+    }
+    if (n.fijo) { n.tx = n.x; n.ty = n.y; n.tz = n.z; } else { n.tx = n.hx; n.ty = n.hy; n.tz = n.hz; }
     porId.set(n.id, n);
-  }
-  // Los nuevos nacen cerca de algo con lo que se conectan.
-  for (const a of m.aristas) {
-    const na = porId.get(a.a), nb = porId.get(a.b);
-    if (na && nb) {
-      if (na.x === undefined && nb.x !== undefined) na._cerca = nb.id;
-      if (nb.x === undefined && na.x !== undefined) nb._cerca = na.id;
-      if (a.clase === 'pertenece' && na.x === undefined) na._cerca = nb.id;
-    }
-  }
-  E.porId = porId;
-  // Primero los proyectos (para que sus archivos nazcan a su lado).
-  const orden = [...m.nodos].sort((a, b) => (a.clase === 'proyecto' ? -1 : 0) - (b.clase === 'proyecto' ? -1 : 0));
-  for (const n of orden) {
-    if (n.x === undefined) {
-      [n.x, n.y, n.z] = posicionInicial(n);
-      n.vx = 0; n.vy = 0; n.vz = 0;
-    }
   }
   // Los nodos vivos que no están en el mapa (archivos tocados recién) se conservan.
   for (const v of previos.values()) {
     if (!porId.has(v.id) && v._vivo) { porId.set(v.id, v); m.nodos.push(v); }
   }
+  E.porId = porId;
   E.nodos = m.nodos;
   E.aristas = m.aristas.filter((a) => porId.has(a.a) && porId.has(a.b));
   for (const v of previos.values()) if (v._vivo && porId.has(v.id) && v.proyecto && porId.has('p:' + v.proyecto) && !E.aristas.some((a) => a.a === v.id)) {
     E.aristas.push({ a: v.id, b: 'p:' + v.proyecto, clase: 'pertenece', peso: 0.5 });
   }
+  E.cuenta = { notas: 0, proyectos: 0 };
+  // Con muchos nodos y enlaces, lo secundario se achica y se apaga para que los proyectos se lean.
+  E.escalaSat = clamp(Math.sqrt(240 / Math.max(1, m.nodos.length)), 0.6, 1);
+  E.densidad = Math.min(1, 220 / Math.max(1, E.aristas.length));
+  // Un proyecto con muchas notas y archivos dibujaba una malla brillante: sus enlaces internos
+  // se apagan en proporción a cuántos son.
+  // Cuántos enlaces tiene cada nodo (sin contar «pertenece»): un nodo que enlaza con todo dibuja un
+  // abanico que tapa el resto.
+  E.grado = new Map();
+  for (const a of E.aristas) if (a.clase !== 'pertenece') { E.grado.set(a.a, (E.grado.get(a.a) || 0) + 1); E.grado.set(a.b, (E.grado.get(a.b) || 0) + 1); }
+  E.deProyecto = new Map();
+  for (const n of E.nodos) if (n.proyecto) E.deProyecto.set(n.proyecto, (E.deProyecto.get(n.proyecto) || 0) + 1);
+  for (const n of E.nodos) { if (n.clase === 'nota') E.cuenta.notas++; else if (n.clase === 'proyecto') E.cuenta.proyectos++; }
   E._vecinos = null;
   if (E.proyectos.length) pintarProyectos();
-  E.alfa = Math.max(E.alfa, previos.size ? 0.35 : 1);
-  if (!previos.size) setTimeout(encuadrar, 1400);
+  E.alfa = 1;
+  if (!previos.size) setTimeout(encuadrar, 300);
 }
 
-// ---------- simulación (fuerzas en 3D, dentro de cada hemisferio) ----------
+// ---------- acomodo: cada nodo viaja suave a su lugar (sin simulación: una pasada por nodo) ----------
 function paso() {
-  if (E.alfa < 0.015 && !E.arrastre) return;
-  const nodos = E.nodos.filter(visible);
-  const k = E.alfa;
-  // Repulsión entre todos (n² está bien hasta ~1000 nodos).
-  for (let i = 0; i < nodos.length; i++) {
-    const a = nodos[i];
-    for (let j = i + 1; j < nodos.length; j++) {
-      const b = nodos[j];
-      let dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-      let d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > 90000) continue;
-      if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; dz = Math.random() - 0.5; d2 = 1; }
-      const f = (k * 620 * (radio(a) + radio(b)) * 0.12) / d2;
-      a.vx += dx * f; a.vy += dy * f; a.vz += dz * f;
-      b.vx -= dx * f; b.vy -= dy * f; b.vz -= dz * f;
-    }
+  if (E.alfa < 0.015) return;
+  let falta = 0;
+  for (const n of E.nodos) {
+    if (n === E.arrastre || n.tx === undefined) continue;
+    const dx = n.tx - n.x, dy = n.ty - n.y, dz = n.tz - n.z;
+    const d = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+    if (d < 0.05) continue;
+    n.x += dx * 0.14; n.y += dy * 0.14; n.z += dz * 0.14;
+    if (d > falta) falta = d;
   }
-  // Resortes.
-  for (const ar of E.aristas) {
-    if (!E.capas[ar.clase]) continue;
-    const a = E.porId.get(ar.a), b = E.porId.get(ar.b);
-    if (!a || !b || !visible(a) || !visible(b)) continue;
-    const largo = { enlace: 60, pertenece: a.clase === 'archivo' ? 38 : 75, habla: 130, aprendido: 65, parecida: 85 }[ar.clase];
-    const fuerza = { enlace: 0.03, pertenece: 0.04, habla: 0.006, aprendido: 0.012 * Math.min(ar.peso, 3), parecida: 0.01 * ar.peso }[ar.clase];
-    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-    const f = ((d - largo) / d) * fuerza * k;
-    a.vx += dx * f; a.vy += dy * f; a.vz += dz * f;
-    b.vx -= dx * f; b.vy -= dy * f; b.vz -= dz * f;
-  }
-  // Cada nodo a su hemisferio y dentro de la corteza.
-  for (const n of nodos) {
-    const s = lado(n);
-    const c = FORMA.centroHemi(s);
-    n.vx += (c[0] - n.x) * 0.0012 * k;
-    n.vy += -n.y * 0.0012 * k;
-    n.vz += -n.z * 0.0006 * k;
-    const ox = n.x - c[0];
-    const ex = ox / (FORMA.RX * 0.82), ey = n.y / (FORMA.BY * (n.y < 0 ? 0.58 : 0.82)), ez = n.z / (FORMA.BZ * 0.84);
-    const fuera = ex * ex + ey * ey + ez * ez;
-    if (fuera > 1) {
-      const f = 0.03 * (fuera - 1);
-      n.vx -= ox * f; n.vy -= n.y * f; n.vz -= n.z * f;
-    }
-  }
-  for (const n of nodos) {
-    if (n.fijo || n === E.arrastre) { n.vx = 0; n.vy = 0; n.vz = 0; continue; }
-    n.vx *= 0.82; n.vy *= 0.82; n.vz *= 0.82;
-    n.x += Math.max(-30, Math.min(30, n.vx));
-    n.y += Math.max(-30, Math.min(30, n.vy));
-    n.z += Math.max(-30, Math.min(30, n.vz));
-    // La cisura: lo de un hemisferio no cruza al otro.
-    const s = lado(n);
-    const borde = FORMA.SEP + 26;
-    if (s * n.x < borde) { n.x += s * (borde - s * n.x) * 0.2; n.vx = 0; }
-  }
-  E.alfa *= 0.994;
+  E.alfa = falta > 0.5 ? 1 : 0;
 }
 
 function visible(n) {
@@ -327,13 +288,13 @@ function encuadrar() {
   }
   const asp = anchoCss / altoCss;
   const fov = asp < 1 ? 2 * Math.atan(Math.tan(R.cam.fov / 2) * asp) : R.cam.fov;
-  CAM.meta = { obj, dist: clamp((rad / Math.sin(fov / 2)) * 0.82, 600, 9000) };
+  CAM.meta = { obj, dist: clamp((rad / Math.sin(fov / 2)) * 0.82, 600, 9000 * BRAINHUD_FORMA.escala) };
 }
 
 function centrarEn(n) {
   if (!n || !R.ok) return;
   if (E.despliegue && E.despliegue.objetivos.has(n.id)) return; // la constelación ya está encuadrada
-  CAM.meta = { obj: pos(n), dist: Math.min(R.cam.dist, 1250) };
+  CAM.meta = { obj: pos(n), dist: Math.min(R.cam.dist, 1250 * BRAINHUD_FORMA.escala) };
   CAM.ultimoUso = performance.now();
 }
 
@@ -360,6 +321,13 @@ function vecinoDeSel(n) {
 const pos = (n) => n._r3 || [n.x, n.y, n.z];
 const mezclar = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 const HOLO = [0.12, 0.85, 1.0];
+/** El nodo del proyecto en el que trabaja la sesión en curso (o nada). */
+function proyectoActivo() {
+  const p = L.datos && L.datos.proyecto;
+  return p ? E.porId.get('p:' + p.id) : undefined;
+}
+/** Cuánto dura encendido lo que se tocó de verdad. */
+const CALOR_MS = 150000;
 const BLANCO = [0.85, 0.97, 1.0];
 
 /** Línea rayada (para «habla»): en GL las líneas no tienen guiones, se parten. */
@@ -578,12 +546,18 @@ function dibujar(dt) {
     if (!E.capas[a.clase]) continue;
     const na = E.porId.get(a.a), nb = E.porId.get(a.b);
     if (!na || !nb || !visible(na) || !visible(nb)) continue;
-    const delSel = E.sel && (na === E.sel || nb === E.sel);
+    const delSel = (E.sel && (na === E.sel || nb === E.sel)) || (E.sobre && (na === E.sobre || nb === E.sobre));
     let alfa = { enlace: 0.13, pertenece: 0.08, habla: 0.14, aprendido: 0.35 + Math.min(a.peso, 3) * 0.15, parecida: 0.06 + a.peso * 0.18 }[a.clase];
     if (D) {
       const dentro = D.objetivos.has(na.id) && D.objetivos.has(nb.id);
       alfa = delSel ? 0.9 : dentro ? 0.18 + 0.4 * D.k : alfa * (1 - D.k * 0.92);
-    } else if (hayFoco) alfa = delSel || (E.resalte && E.resalte.has(na.id) && E.resalte.has(nb.id)) ? 0.9 : alfa * 0.2;
+    } else if (hayFoco) alfa = delSel || (E.resalte && E.resalte.has(na.id) && E.resalte.has(nb.id)) ? 0.9 : alfa * 0.2 * E.densidad;
+    // En reposo: lo aprendido del uso real se ve más que lo demás; al pasar el puntero, lo de ese nodo.
+    else {
+      const mayor = a.clase === 'pertenece' ? 0 : Math.max(E.grado.get(na.id) || 0, E.grado.get(nb.id) || 0);
+      const interno = (na.proyecto && na.proyecto === nb.proyecto ? Math.min(1, 10 / (E.deProyecto.get(na.proyecto) || 1)) : 1) * Math.min(1, 7 / Math.max(1, mayor));
+      alfa = delSel ? 0.85 : alfa * interno * (a.clase === 'aprendido' ? Math.sqrt(E.densidad) : a.clase === 'pertenece' ? Math.max(E.densidad, 0.45) : E.densidad);
+    }
     const col = R.color(a.clase === 'pertenece' ? colorProyecto(nb.proyecto || na.proyecto || '') : COLOR_ARISTA[a.clase]);
     if (a.clase === 'habla') lineaRayada(pos(na), pos(nb), col, alfa, 9);
     else R.linea(pos(na), pos(nb), col, alfa);
@@ -602,12 +576,17 @@ function dibujar(dt) {
   }
 
 
-  // Caminos de las charlas en vivo (se apagan en 40 s).
+  // El recorrido de cada sesión: de qué archivo saltó a cuál. Dura lo que el calor y cada tramo va de
+  // tenue (de dónde venía) a vivo (a dónde fue), así se lee la dirección sin nada que parpadee.
   for (const c of E.caminos) {
     const na = E.porId.get(c.a), nb = E.porId.get(c.b);
     if (!na || !nb) continue;
-    const edad = (ahora - c.t0) / 1000;
-    R.linea(pos(na), pos(nb), R.color(c.color), Math.max(0, 1.2 - edad / 35));
+    const queda = 1 - (ahora - c.t0) / CALOR_MS;
+    if (queda <= 0) continue;
+    const k = queda * queda;
+    R.linea(pos(na), pos(nb), R.color(c.color), 0.12 * k, 1.3 * k);
+    // La punta: un punto chico donde terminó el salto.
+    if (queda > 0.6) R.sprite(pos(nb), R.color(c.color), (queda - 0.6) * 2.5, 20, 5);
   }
 
   // Rayos de la búsqueda: salen de la consulta (un foco sobre el cerebro) hacia cada resultado.
@@ -711,9 +690,19 @@ function dibujar(dt) {
     const col = R.color(colorNodo(n));
     const tam = tamNodo(n) * (D && n === D.p ? 1 + 0.4 * D.k : 1);
     const forma = n.clase === 'proyecto' ? 1 : n.clase === 'archivo' ? 2 : 0;
-    const brillo = apagado ? (D ? 0.1 * (1 - D.k) + 0.03 : 0.1) : n.clase === 'proyecto' ? 1.15 : 1.05;
+    const brillo = apagado ? (D ? 0.1 * (1 - D.k) + 0.03 : 0.1) : n.clase === 'proyecto' ? 1.2 : n.tipo === 'indice' ? 1.0 : 0.6 + 0.4 * (E.escalaSat || 1);
     R.sprite(pos(n), col, brillo, tam, forma);
     if (n.tipo === 'indice') R.sprite(pos(n), col, apagado ? 0.1 : 0.8, tam * 1.25, 3);
+    if (n === proyectoActivo() && !apagado) R.sprite(pos(n), BLANCO, 0.9, tam * 1.5, 3);
+    if (n._calor) {
+      const queda = 1 - (performance.now() - n._calor.t0) / CALOR_MS;
+      if (queda <= 0) n._calor = null;
+      else {
+        // Un anillo del color de la acción (leer, editar, crear) que se apaga con el tiempo: sin parpadeo.
+        const k = queda * queda * n._calor.fuerza;
+        R.sprite(pos(n), R.color(n._calor.color), 0.25 + 1.1 * k, tam * (1.25 + 0.5 * k), 3);
+      }
+    }
     const res = E.resalte && E.resalte.get(n.id);
     if (res) R.sprite(pos(n), R.color(res.color), 1.5, tam * (1.45 + Math.sin(t * 4) * 0.08), 3);
     if (n === E.sel) R.sprite(pos(n), BLANCO, D && n === D.p ? 0.9 : 1.6, D && n === D.p ? tamNodo(n) * 1.15 : Math.max(tam * 2.1, 70), 4);
@@ -784,9 +773,8 @@ function dibujarSuperpuesto() {
   ctx.font = FUENTE_HUD_CHICA;
   ctx.textBaseline = 'top';
   ctx.fillStyle = 'rgba(120, 230, 255, 0.75)';
-  const notas = E.nodos.filter((n) => n.clase === 'nota').length;
-  const proyectos = E.nodos.filter((n) => n.clase === 'proyecto').length;
-  const telemetria = `NOTAS ${String(notas).padStart(3, '0')}  PROYECTOS ${String(proyectos).padStart(3, '0')}  ENLACES ${String(E.aristas.length).padStart(3, '0')}  ${E.alfa > 0.05 ? 'SIM · ACOMODANDO' : 'SIM · ESTABLE'}`;
+  const { notas, proyectos } = E.cuenta || { notas: 0, proyectos: 0 };
+  const telemetria = `NOTAS ${String(notas).padStart(3, '0')}  PROYECTOS ${String(proyectos).padStart(3, '0')}  ENLACES ${String(E.aristas.length).padStart(3, '0')}  ${E.alfa > 0.05 ? 'MAPA · ACOMODANDO' : 'MAPA · ESTABLE'}`;
   const grados = (r) => String(Math.round((((r * 180) / Math.PI) % 360 + 360) % 360)).padStart(3, '0');
   if (L.visible) {
     // Con los paneles a los lados, la telemetría va centrada arriba y abajo, entre ellos.
@@ -845,6 +833,7 @@ function dibujarSuperpuesto() {
     else if (D) prioridad = -1;
     else if (res) prioridad = 800 - res.orden;
     else if (E.sel && vecinoDeSel(n)) prioridad = 500;
+    else if (!hayFoco && n === proyectoActivo()) prioridad = 700;
     else if (!hayFoco && n.clase === 'proyecto') prioridad = 300 + n.peso;
     else if (!hayFoco && n.tipo === 'indice') prioridad = 280;
     else if (!hayFoco && n.clase === 'nota' && n._p.px > 0.75) prioridad = 100 + n.peso;
@@ -856,17 +845,30 @@ function dibujarSuperpuesto() {
   ctx.font = FUENTE_HUD;
   ctx.textBaseline = 'alphabetic';
   let cuenta = 0;
+  const choca = (c) => puestas.some((b) => c[0] < b[0] + b[2] && c[0] + c[2] > b[0] && c[1] < b[1] + b[3] && c[1] + c[3] > b[1]);
+  // Lugares que prueba una etiqueta, del más cercano al más lejano: arriba a la derecha, arriba a la
+  // izquierda, abajo a cada lado, y lo mismo con la guía más larga.
+  const LUGARES = [[1, -1, 1], [-1, -1, 1], [1, 1, 1], [-1, 1, 1], [1, -1, 2.6], [-1, -1, 2.6], [1, 1, 2.6], [-1, 1, 2.6], [1, -1, 4.4], [-1, -1, 4.4], [1, 1, 4.4], [-1, 1, 4.4]];
   for (const [prioridad, n] of candidatos) {
-    if (cuenta >= (D ? 95 : 45)) break;
+    const esProyecto = n.clase === 'proyecto';
+    // El tope es para notas y archivos: los proyectos van todos.
+    if (!esProyecto && cuenta >= (D ? 95 : 60)) continue;
     const { x, y } = n._p;
     const r = n._r;
-    const texto = n.clase === 'proyecto' ? recortar(n.etiqueta, 28).toUpperCase() : recortar(n.etiqueta, 32);
+    const texto = esProyecto ? recortar(n.etiqueta, 28).toUpperCase() : recortar(n.etiqueta, 32);
     const tw = ctx.measureText(texto).width;
-    const ex = x + r + 12, ey = y - r - 12;
-    const caja = [ex - 2, ey - 14, tw + 10, 18];
     const forzada = prioridad >= 800;
-    if (!forzada && puestas.some((b) => caja[0] < b[0] + b[2] && caja[0] + caja[2] > b[0] && caja[1] < b[1] + b[3] && caja[1] + caja[3] > b[1])) continue;
-    puestas.push(caja);
+    let lugar = null;
+    for (const [sx, sy, largo] of (forzada ? LUGARES.slice(0, 1) : esProyecto ? LUGARES : LUGARES.slice(0, 4))) {
+      const cx = x + sx * (r * 0.75 + 12 * largo), ey = y + sy * (r * 0.75 + 12 * largo);
+      // La etiqueta se extiende hacia el lado al que sale la guía.
+      const ex = sx > 0 ? cx : cx - tw - 6;
+      const caja = [ex - 2, ey - 14, tw + 10, 18];
+      if (forzada || !choca(caja)) { lugar = { cx, ex, ey, sx, sy, caja }; break; }
+    }
+    if (!lugar) continue;
+    const { cx, ex, ey, sx, sy } = lugar;
+    puestas.push(lugar.caja);
     cuenta++;
     const atenuada = hayFoco && prioridad < 500;
     const og = D && D.objetivos.get(n.id);
@@ -875,9 +877,9 @@ function dibujarSuperpuesto() {
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x + r * 0.75, y - r * 0.75);
-    ctx.lineTo(ex, ey);
-    ctx.lineTo(ex + tw + 6, ey);
+    ctx.moveTo(x + sx * r * 0.75, y + sy * r * 0.75);
+    ctx.lineTo(cx, ey);
+    ctx.lineTo(sx > 0 ? ex + tw + 6 : ex, ey);
     ctx.stroke();
     ctx.fillStyle = 'rgba(3, 10, 20, 0.6)';
     ctx.fillRect(ex, ey - 13, tw + 6, 12);
@@ -1082,7 +1084,7 @@ lienzo.addEventListener('pointermove', (ev) => {
       n.x += (d[0] * dx - a[0] * dy) * f;
       n.y += (d[1] * dx - a[1] * dy) * f;
       n.z += (d[2] * dx - a[2] * dy) * f;
-      E.alfa = Math.max(E.alfa, 0.15);
+      n.tx = n.x; n.ty = n.y; n.tz = n.z;
     } else if (puntero.modo === 'orbitar') {
       CAM.vel = { yaw: -dx * 0.006, pitch: dy * 0.005 };
       R.cam.yaw += CAM.vel.yaw;
@@ -1114,7 +1116,11 @@ lienzo.addEventListener('pointerup', (ev) => {
 });
 lienzo.addEventListener('dblclick', (ev) => {
   const n = nodoEn(ev.offsetX, ev.offsetY);
-  if (n && n !== NUCLEO) { n.fijo = false; centrarEn(n); }
+  if (n && n !== NUCLEO) {
+    n.fijo = false;
+    if (n.hx !== undefined) { n.tx = n.hx; n.ty = n.hy; n.tz = n.hz; }
+    centrarEn(n);
+  }
   else if (n === NUCLEO) CAM.meta = { obj: PNUCLEO.slice(), dist: 1400 };
   E.alfa = Math.max(E.alfa, 0.3);
 });
@@ -1124,8 +1130,8 @@ lienzo.addEventListener('wheel', (ev) => {
   if (!R.ok) return;
   CAM.ultimoUso = performance.now();
   const f = Math.exp(ev.deltaY * 0.0012);
-  if (CAM.meta) CAM.meta.dist = clamp(CAM.meta.dist * f, 350, 9000);
-  else R.cam.dist = clamp(R.cam.dist * f, 350, 9000);
+  if (CAM.meta) CAM.meta.dist = clamp(CAM.meta.dist * f, 350, 9000 * BRAINHUD_FORMA.escala);
+  else R.cam.dist = clamp(R.cam.dist * f, 350, 9000 * BRAINHUD_FORMA.escala);
 }, { passive: false });
 
 function cssVar(n) {
@@ -1866,12 +1872,22 @@ function recibirToque(t, animar = true) {
     const p = E.porId.get('p:' + t.proyecto);
     n = {
       id: t.ruta, clase: 'archivo', etiqueta: base(t.ruta), detalle: t.ruta, tipo: (base(t.ruta).split('.').pop() || '').toLowerCase(),
-      proyecto: t.proyecto, grupo: t.proyecto, peso: 0.7, x: p.x + (Math.random() - 0.5) * 60, y: p.y + (Math.random() - 0.5) * 60, z: p.z + (Math.random() - 0.5) * 60, vx: 0, vy: 0, vz: 0, _vivo: true,
+      proyecto: t.proyecto, grupo: t.proyecto, peso: 0.7, x: p.x, y: p.y, z: p.z, _vivo: true,
     };
+    // Nace en su proyecto y sale a su lugar: se ve de dónde viene.
+    [n.tx, n.ty, n.tz] = lugarJuntoA(p, E.nodos.reduce((k, x) => k + (x._vivo && x.proyecto === t.proyecto ? 1 : 0), 0));
     E.nodos.push(n);
     E.porId.set(n.id, n);
     E.aristas.push({ a: n.id, b: p.id, clase: 'pertenece', peso: 0.5 });
-    E.alfa = Math.max(E.alfa, 0.25);
+    E.alfa = 1;
+  }
+  if (n) {
+    // Calor: el archivo tocado (y su proyecto) quedan encendidos y se apagan en un par de minutos.
+    const cuando = performance.now() - Math.max(0, Date.now() / 1000 - t.cuando) * 1000;
+    const calor = { t0: cuando, color: COLOR_ACCION[t.accion] || '#fff', fuerza: t.accion === 'leer' ? 0.6 : 1 };
+    if (!n._calor || calor.t0 >= n._calor.t0) n._calor = calor;
+    const pr = t.proyecto && E.porId.get('p:' + t.proyecto);
+    if (pr && pr !== n && (!pr._calor || calor.t0 >= pr._calor.t0)) pr._calor = { ...calor, fuerza: calor.fuerza * 0.7 };
   }
   if (animar && n) {
     E.pulsos.push({ id: n.id, t0: performance.now(), color: COLOR_ACCION[t.accion] || '#fff' });
@@ -2031,10 +2047,66 @@ function medirLados() {
   const v = anchoCss >= 1150;
   if (v !== L.visible) {
     L.visible = v;
-    $('#lado-proyecto').hidden = !v;
-    $('#lado-ia').hidden = !v;
   }
+  // Cada panel se ve si hay ancho y la persona no lo escondió.
+  $('#lado-proyecto').hidden = !v || !VER.proyecto;
+  $('#lado-ia').hidden = !v || !VER.ia;
 }
+
+// ---------- leyenda: sale de las mismas constantes con las que se dibuja ----------
+function armarLeyenda() {
+  const item = (forma, color, texto, titulo) => el('span', { class: 'ley-item', title: titulo || '' }, el('i', { class: 'ley-marca ley-' + forma, style: `color:${color}` }), texto);
+  const grupo = (nombre, ...items) => el('span', { class: 'ley-grupo' }, el('b', {}, nombre), ...items);
+  poner($('#ley-mapa'),
+    grupo('NODOS',
+      item('hexagono', '#7fe9ff', 'proyecto', 'Cada proyecto, en el hemisferio del código; su color es propio'),
+      item('punto', '#bfefff', 'nota', 'Una nota: de la memoria (izquierda) o de la documentación de un proyecto (derecha)'),
+      item('rombo', '#bfefff', 'archivo', 'Un archivo de código que se tocó o que se usa junto con otros'),
+      item('anillo', COLOR_NOTA.indice, 'índice', 'El índice de una memoria (MEMORY.md)')),
+    grupo('USO REAL',
+      item('anillo', COLOR_ACCION.leer, 'leyó', 'La IA leyó este archivo hace poco; se apaga solo'),
+      item('anillo', COLOR_ACCION.editar, 'editó', 'La IA editó este archivo hace poco; se apaga solo'),
+      item('anillo', COLOR_ACCION.crear, 'creó', 'La IA creó este archivo hace poco; se apaga solo'),
+      item('anillo', '#ffffff', 'proyecto activo', 'El proyecto en el que trabaja la sesión en curso')),
+    grupo('LÍNEAS',
+      item('linea', COLOR_ARISTA.enlace, 'se nombran', 'Una nota nombra a otra'),
+      item('rayada', COLOR_ARISTA.habla, 'habla de', 'Una nota de memoria habla de un proyecto (queda enfrente de él)'),
+      item('linea', COLOR_ARISTA.aprendido, 'se usan juntos', 'Aprendido del uso: archivos y notas que la IA toca en la misma tarea'),
+      item('linea', COLOR_ARISTA.parecida, 'parecidas', 'Notas que hablan de lo mismo sin nombrarse')),
+    grupo('ZONAS',
+      item('punto', '#9fb0ff', 'memoria', 'Hemisferio izquierdo: lo que los agentes recuerdan'),
+      item('punto', '#6fe7ff', 'código', 'Hemisferio derecho: los proyectos con su documentación y archivos'),
+      item('punto', '#ff9e3d', 'skills', 'Cerebelo: las skills disponibles')));
+}
+
+// ---------- mostrar u ocultar apartados (se recuerda entre visitas) ----------
+const VER = Object.assign({ lateral: true, proyecto: true, ia: true, rio: true, leyenda: true }, (() => {
+  try { return JSON.parse(localStorage.getItem('bh-ver') || '{}'); } catch (_) { return {}; }
+})());
+function aplicarVer() {
+  $('#lateral').hidden = !VER.lateral;
+  $('#rio-caja').hidden = !VER.rio;
+  $('#ley-mapa').hidden = !VER.leyenda;
+  const solo = !VER.lateral && !VER.proyecto && !VER.ia && !VER.rio;
+  for (const b of document.querySelectorAll('.ver-btn')) b.setAttribute('aria-pressed', String(b.dataset.ver === 'solo' ? solo : !!VER[b.dataset.ver]));
+  try { localStorage.setItem('bh-ver', JSON.stringify(VER)); } catch (_) { /* sin almacenamiento: no se recuerda */ }
+  medir();
+  medirLados();
+}
+function alternarVer(cual) {
+  if (cual === 'solo') {
+    // Solo el cerebro: esconde todo; otra vez, lo vuelve a mostrar todo.
+    const mostrar = !VER.lateral && !VER.proyecto && !VER.ia && !VER.rio;
+    for (const k of ['lateral', 'proyecto', 'ia', 'rio']) VER[k] = mostrar;
+  } else VER[cual] = !VER[cual];
+  aplicarVer();
+}
+for (const b of document.querySelectorAll('.ver-btn')) b.addEventListener('click', () => alternarVer(b.dataset.ver));
+document.addEventListener('keydown', (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || /^(input|textarea|select)$/i.test(ev.target.tagName || '')) return;
+  const cual = { 1: 'lateral', 2: 'proyecto', 3: 'ia', 4: 'rio', 5: 'leyenda', 0: 'solo' }[ev.key];
+  if (cual) alternarVer(cual);
+});
 
 async function cargarSesion() {
   const d = await api('/api/sesion');
@@ -2073,36 +2145,41 @@ function pintarProyecto(d) {
   for (const a of d.archivos) if (a.capa) porCapa[a.capa] = (porCapa[a.capa] || 0) + 1;
   poner($('#lp-capas'), ...Object.entries(porCapa).map(([k, n]) => el('span', { class: 'capa', style: `color:${COLOR_CAPA[k] || '#adb5bd'}`, title: `Capa ${k} (${d.arquitectura ? d.arquitectura.origen : ''})` }, `${k} ${n}`)),
     ...(c.guardian ? [el('span', { class: 'capa', style: 'color:#ff8787', title: (c.guardian_detalle || []).join('\n') }, `⚠ guardián ${c.guardian}`)] : []));
-  // Árbol: carpetas en el orden de su archivo más reciente.
-  const grupos = new Map();
-  for (const a of d.archivos) {
-    const rel = a.rel || a.ruta;
-    const i = rel.lastIndexOf('/');
-    const dir = i > 0 ? rel.slice(0, i) : '·';
-    if (!grupos.has(dir)) grupos.set(dir, []);
-    grupos.get(dir).push(a);
-  }
+  // Historial: lo último que se tocó arriba; cada fila dice dónde está el archivo y qué le pasó.
+  const externos = d.externos || [];
   $('#lp-cuenta').textContent = `${d.archivos.length}${d.fuera ? ` · +${d.fuera} fuera` : ''}`;
   L.filas.clear();
-  const hijos = [];
-  for (const [dir, xs] of grupos) {
-    hijos.push(el('div', { class: 'lp-dir', title: dir }, dir + '/'));
-    for (const a of xs) {
-      const acc = a.creado ? 'crear' : a.ediciones ? 'editar' : 'leer';
-      const nombre = (a.rel || a.ruta).split('/').pop();
-      const meta = `${a.ediciones ? '✎' + a.ediciones + ' ' : ''}${haceCuanto(d.ahora - a.ultimo)}`;
-      const cambio = L.antes.has(a.ruta) && L.antes.get(a.ruta) !== a.ultimo;
-      const fila = el('div', {
-        class: `lp-arch ${acc}${cambio ? ' flash' : ''}`, 'data-ruta': a.ruta,
-        title: `${a.rel || a.ruta}\n${a.lecturas} lecturas · ${a.ediciones} ediciones${a.capa ? '\ncapa: ' + a.capa : ''}${a.git ? '\ngit: ' + a.git + ' (sin commit)' : ''}`,
-        onclick: () => { const n = E.porId.get(a.ruta); if (n) { seleccionar(n); centrarEn(n); } else verArchivo(a.ruta); },
-      },
-      el('span', { class: 'marca' }, MARCA[acc]),
-      el('span', { class: 'nom' }, nombre, a.git ? el('span', { class: 'sc', title: 'sin commit' }, '●') : null),
-      el('span', { class: 'meta' }, a.capa ? el('span', { style: `color:${COLOR_CAPA[a.capa] || '#adb5bd'}` }, a.capa.slice(0, 4) + ' ') : null, meta));
-      L.filas.set(a.ruta, fila);
-      hijos.push(fila);
-    }
+  const filaDe = (a, fuera) => {
+    const acc = a.creado ? 'crear' : a.ediciones ? 'editar' : 'leer';
+    const rel = (a.rel || a.ruta).replace(/\\/g, '/');
+    const corte = rel.lastIndexOf('/');
+    const nombre = rel.slice(corte + 1), carpeta = corte > 0 ? rel.slice(0, corte + 1) : (fuera ? '' : './');
+    const cambio = L.antes.has(a.ruta) && L.antes.get(a.ruta) !== a.ultimo;
+    // Qué pasó: líneas que cambió (git), cuántas veces se editó y leyó, tamaño de hoy.
+    const datos = [];
+    if (a.mas !== undefined) datos.push(el('span', { class: 'mas', title: 'líneas agregadas desde el último commit' }, '+' + a.mas), el('span', { class: 'menos', title: 'líneas quitadas desde el último commit' }, '−' + a.menos));
+    else if (a.git === 'nuevo' && a.lineas !== undefined) datos.push(el('span', { class: 'mas', title: 'archivo nuevo, todavía sin commit' }, '+' + a.lineas));
+    if (a.ediciones) datos.push(el('span', { title: 'veces que se editó en esta sesión' }, '✎' + a.ediciones));
+    if (a.lecturas) datos.push(el('span', { title: 'veces que se leyó en esta sesión' }, '◉' + a.lecturas));
+    if (a.lineas !== undefined) datos.push(el('span', { title: 'tamaño de hoy' }, a.lineas + ' lín'));
+    if (a.capa) datos.push(el('span', { style: `color:${COLOR_CAPA[a.capa] || '#adb5bd'}`, title: 'capa de arquitectura' }, a.capa));
+    const fila = el('div', {
+      class: `lp-arch ${acc}${cambio ? ' flash' : ''}${fuera ? ' fuera' : ''}`, 'data-ruta': a.ruta,
+      title: `${a.ruta}\n${a.lecturas} lecturas · ${a.ediciones} ediciones\nprimera vez: hace ${haceCuanto(d.ahora - a.primero)} · última: hace ${haceCuanto(d.ahora - a.ultimo)}${a.capa ? '\ncapa: ' + a.capa : ''}${a.git ? '\ngit: ' + a.git + ' (sin commit)' : ''}`,
+      onclick: () => { const n = E.porId.get(a.ruta); if (n) { seleccionar(n); centrarEn(n); } else verArchivo(a.ruta); },
+    },
+    el('span', { class: 'marca' }, MARCA[acc]),
+    el('span', { class: 'nom' }, nombre, a.git ? el('span', { class: 'sc', title: 'sin commit' }, '●') : null),
+    el('span', { class: 'meta' }, haceCuanto(d.ahora - a.ultimo)),
+    el('span', { class: 'lp-ruta', title: a.ruta }, carpeta),
+    el('span', { class: 'lp-datos' }, ...datos));
+    L.filas.set(a.ruta, fila);
+    return fila;
+  };
+  const hijos = d.archivos.map((a) => filaDe(a, false));
+  if (externos.length) {
+    hijos.push(el('div', { class: 'lp-dir', title: 'Archivos tocados que no son del proyecto en curso' }, `FUERA DEL PROYECTO · ${d.fuera}`));
+    for (const a of externos) hijos.push(filaDe(a, true));
   }
   L.antes = new Map(d.archivos.map((a) => [a.ruta, a.ultimo]));
   poner($('#lp-arbol'), ...(hijos.length ? hijos : [el('div', { class: 'vacio' }, 'Todavía no tocó archivos del proyecto.')]));
@@ -2198,7 +2275,9 @@ function flujoDeActividad(a, animar) {
 }
 
 function flujoDeToque(t, animar) {
-  const rel = L.datos && L.datos.proyecto && t.ruta.startsWith(L.datos.proyecto.raiz + '/') ? t.ruta.slice(L.datos.proyecto.raiz.length + 1) : base(t.ruta);
+  // Dentro del proyecto en curso, la ruta relativa; fuera, de qué proyecto es y sus últimas carpetas.
+  const rel = L.datos && L.datos.proyecto && t.ruta.startsWith(L.datos.proyecto.raiz + '/') ? t.ruta.slice(L.datos.proyecto.raiz.length + 1)
+    : (t.proyecto ? t.proyecto + ' › ' : '') + t.ruta.split('/').slice(-3).join('/');
   const i = rel.lastIndexOf('/');
   agregarFlujo(t.accion, i > 0 ? `${rel.slice(i + 1)}  ·  ${rel.slice(0, i)}/` : rel, t.cuando, t.sesion, animar);
   if (animar) {
@@ -2210,7 +2289,7 @@ function flujoDeToque(t, animar) {
 
 /** Punto de pantalla (en el lienzo) del borde de un elemento del panel. */
 function bordeDe(elem, lado) {
-  if (!L.escena || !elem) return null;
+  if (!L.escena || !elem || elem.offsetParent === null) return null;
   const r = elem.getBoundingClientRect();
   const caja = elem.closest('.hud-lado');
   if (caja) {
@@ -2367,6 +2446,13 @@ async function iniciar() {
   armarCapas();
   if (!R.ok) aviso(R.error, 12000);
   medir();
+  // La corteza, el cerebelo y la mesa llegan ya armados (Rust): el HUD solo los sube a la tarjeta gráfica.
+  if (R.ok) {
+    fetch('/geometria.bin?escala=' + BRAINHUD_FORMA.escala, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('geometría: ' + r.status))))
+      .then((b) => R.geometria(b))
+      .catch((e) => aviso('No pude cargar la forma del cerebro: ' + e.message, 6000));
+  }
   try {
     await cargarMapa();
   } catch (e) {
@@ -2382,6 +2468,8 @@ async function iniciar() {
     pintarFlujo();
   } catch (_) { /* el río arranca vacío */ }
   conectar();
+  armarLeyenda();
+  aplicarVer();
   cargarSesion().catch(() => {});
   setInterval(() => cargarSesion().catch(() => {}), 15000);
   cargarAgentes().catch(() => {});

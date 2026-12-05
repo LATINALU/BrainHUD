@@ -106,11 +106,13 @@ pub fn sesion(app: &App, proyectos: &[ResumenProyecto], pedida: Option<&str>) ->
         }
         None => (None, HashMap::new(), None),
     };
+    // Cuánto cambió cada archivo desde el último commit (+agregadas −quitadas).
+    let numstat = proyecto.map(|r| brainhud_infraestructura::git::cambios_por_archivo(Path::new(&r.proyecto.raiz))).unwrap_or_default();
 
     let raiz = proyecto.map(|r| format!("{}/", r.proyecto.raiz)).unwrap_or_default();
     let mut archivos: Vec<Value> = Vec::new();
     let mut notas: Vec<Value> = Vec::new();
-    let mut otros = 0usize;
+    let mut externos: Vec<Value> = Vec::new();
     for (ruta, a) in &por_ruta {
         let es_nota = ruta.ends_with(".md") && (ruta.contains("/memory/") || ruta.contains("/.claude/"));
         let item = json!({
@@ -132,14 +134,28 @@ pub fn sesion(app: &App, proyectos: &[ResumenProyecto], pedida: Option<&str>) ->
             if let Some(nuevo) = sin_commit.get(*ruta) {
                 item["git"] = json!(if *nuevo { "nuevo" } else { "modificado" });
             }
+            if let Some((mas, menos)) = numstat.get(rel) {
+                item["mas"] = json!(mas);
+                item["menos"] = json!(menos);
+            }
+            // Tamaño de hoy (líneas), solo de lo que se creó o editó y no es enorme.
+            if a.ediciones > 0 {
+                if let Some(n) = std::fs::metadata(ruta).ok().filter(|m| m.len() <= 1_000_000).and_then(|_| std::fs::read(ruta).ok()) {
+                    item["lineas"] = json!(n.iter().filter(|b| **b == b'\n').count());
+                }
+            }
             archivos.push(item);
         } else {
-            otros += 1;
+            // Fuera del proyecto en curso: se muestra con su ruta completa (antes solo se contaba).
+            externos.push(item);
         }
     }
     let orden = |v: &mut Vec<Value>| v.sort_by_key(|x| std::cmp::Reverse(x["ultimo"].as_i64().unwrap_or(0)));
     orden(&mut archivos);
     orden(&mut notas);
+    orden(&mut externos);
+    let otros = externos.len();
+    externos.truncate(40);
 
     // Lo que BrainHUD le entregó a esta sesión.
     let aportes: Vec<_> = app.almacen.aportes_desde(desde).map_err(d)?.into_iter().filter(|a| a.sesion == id).collect();
@@ -172,6 +188,7 @@ pub fn sesion(app: &App, proyectos: &[ResumenProyecto], pedida: Option<&str>) ->
         "archivos": archivos,
         "notas": notas,
         "fuera": otros,
+        "externos": externos,
         "cifras": {
             "leidos": por_ruta.values().filter(|a| a.lecturas > 0).count(),
             "editados": por_ruta.values().filter(|a| a.ediciones > 0 && !a.creado).count(),

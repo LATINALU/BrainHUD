@@ -19,6 +19,27 @@ fn git(carpeta: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Líneas agregadas y quitadas por archivo respecto del último commit (`git diff --numstat HEAD`):
+/// ruta relativa → (agregadas, quitadas). Vacío si no es un repositorio o no hay commits.
+pub fn cambios_por_archivo(carpeta: &Path) -> std::collections::HashMap<String, (u32, u32)> {
+    if !carpeta.join(".git").exists() {
+        return Default::default();
+    }
+    git(carpeta, &["diff", "--numstat", "HEAD"]).map(|t| leer_numstat(&t)).unwrap_or_default()
+}
+
+/// Cada línea de `--numstat`: «agregadas<TAB>quitadas<TAB>ruta» (los binarios traen «-» y se saltan).
+fn leer_numstat(texto: &str) -> std::collections::HashMap<String, (u32, u32)> {
+    texto
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.splitn(3, '\t');
+            let (mas, menos, ruta) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?, p.next()?);
+            Some((ruta.trim().to_string(), (mas, menos)))
+        })
+        .collect()
+}
+
 /// Estado de git de la carpeta, o `None` si no es un repositorio.
 pub fn estado(carpeta: &Path) -> Option<EstadoGit> {
     if !carpeta.join(".git").exists() {
@@ -106,5 +127,18 @@ impl brainhud_dominio::puertos::LectorRepositorio for LectorGit {
     fn lineas(&self, ruta: &str) -> Option<usize> {
         let b = std::fs::read(ruta).ok()?;
         Some(b.iter().filter(|&&c| c == b'\n').count() + usize::from(!b.is_empty() && *b.last().unwrap() != b'\n'))
+    }
+}
+
+#[cfg(test)]
+mod pruebas_numstat {
+    use super::*;
+
+    #[test]
+    fn lee_agregadas_y_quitadas_y_salta_binarios() {
+        let m = leer_numstat("12\t3\tsrc/a.rs\n-\t-\timagen.png\n0\t7\tdocs/con espacio.md\nbasura\n");
+        assert_eq!(m.len(), 2);
+        assert_eq!(m["src/a.rs"], (12, 3));
+        assert_eq!(m["docs/con espacio.md"], (0, 7));
     }
 }

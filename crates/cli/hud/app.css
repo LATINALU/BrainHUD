@@ -190,7 +190,12 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
 .capa { font-size: 9.5px; letter-spacing: 0.6px; padding: 0 6px; border: 1px solid currentColor; border-radius: 9px; opacity: 0.9; text-transform: uppercase; }
 .lp-arbol, .ia-flujo { flex: 1; min-height: 60px; overflow-y: auto; scrollbar-width: thin; }
 .lp-dir { margin-top: 5px; font-size: 9.5px; color: rgba(130, 200, 220, 0.5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lp-arch { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 6px; padding: 2px 4px 2px 2px; cursor: pointer; border-left: 2px solid transparent; }
+.lp-arch { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; column-gap: 6px; row-gap: 1px; padding: 3px 4px 4px 2px; cursor: pointer; border-left: 2px solid transparent; border-bottom: 1px solid rgba(80, 220, 255, 0.06); }
+/* Segunda línea de cada fila: dónde está el archivo y qué le pasó. */
+.lp-arch .lp-ruta { grid-column: 2 / 4; font-size: 9.5px; color: rgba(130, 200, 220, 0.6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-arch .lp-datos { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 8px; font-size: 9.5px; color: rgba(150, 210, 225, 0.6); }
+.lp-arch .lp-datos .mas { color: #69db7c; } .lp-arch .lp-datos .menos { color: #ff8787; }
+.lp-arch.fuera .nom { color: rgba(200, 230, 240, 0.75); }
 .lp-arch:hover { background: rgba(80, 220, 255, 0.08); }
 .lp-arch .marca { font-size: 8.5px; font-weight: 700; letter-spacing: 0.6px; text-align: center; padding: 1px 0; border: 1px solid currentColor; }
 .lp-arch.crear { border-left-color: #69db7c; } .lp-arch.crear .marca { color: #69db7c; }
@@ -271,6 +276,26 @@ code, pre, .mono { font-family: var(--mono); font-size: 12px; }
   box-shadow: var(--sombra);
   z-index: 6;
 }
+/* Leyenda: una franja abajo, entre los paneles. No tapa el cerebro ni recibe clics fuera de sí. */
+.ley { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 4; max-width: min(760px, 56%); display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 16px; padding: 6px 12px; font: 500 10px 'JetBrains Mono', 'Cascadia Code', Consolas, ui-monospace, monospace; color: rgba(190, 230, 240, 0.85); background: rgba(3, 10, 20, 0.72); border: 1px solid rgba(80, 220, 255, 0.2); }
+.ley[hidden] { display: none; }
+.ley .ley-grupo { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
+.ley .ley-grupo > b { font-weight: 600; letter-spacing: 1.2px; color: rgba(120, 230, 255, 0.75); }
+.ley .ley-item { display: inline-flex; align-items: center; gap: 4px; }
+.ley .ley-marca { display: inline-block; width: 9px; height: 9px; flex: none; }
+.ley .ley-punto { border-radius: 50%; background: currentColor; }
+.ley .ley-hexagono { width: 12px; height: 11px; background: currentColor; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
+.ley .ley-rombo { background: currentColor; transform: rotate(45deg) scale(0.8); }
+.ley .ley-anillo { border-radius: 50%; border: 2px solid currentColor; }
+.ley .ley-linea { width: 16px; height: 0; border-top: 2px solid currentColor; }
+.ley .ley-rayada { width: 16px; height: 0; border-top: 2px dashed currentColor; }
+/* Botones para mostrar u ocultar apartados: encendido = se ve. */
+.ver { display: inline-flex; gap: 0; margin: 0 4px; }
+.ver-btn { border-radius: 0; margin: 0; opacity: 0.55; }
+.ver-btn + .ver-btn { border-left: 0; }
+.ver-btn:first-child { border-radius: 6px 0 0 6px; } .ver-btn:last-child { border-radius: 0 6px 6px 0; }
+.ver-btn[aria-pressed='true'] { opacity: 1; box-shadow: inset 0 -2px 0 #7fe9ff; }
+.lateral[hidden], .rio[hidden] { display: none; }
 .rio { flex: none; height: 118px; overflow: hidden; border-top: 1px solid var(--borde); background: var(--fondo-2); display: flex; flex-direction: column; }
 .rio-cabeza { padding: 4px 12px 0; color: var(--texto-2); font-size: 12px; }
 #rio { flex: 1; width: 100%; height: 0; min-height: 0; display: block; }

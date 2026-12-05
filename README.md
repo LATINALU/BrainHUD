@@ -247,6 +247,26 @@ memoria y sus archivos en el anillo de adentro y lo conectado a eso (notas enlaz
 hermanos) afuera; el panel lista lo mismo por grupos junto con las decisiones y skills que la memoria le asocia.
 Clic afuera o Esc lo cierra; F lo vuelve a encuadrar.
 
+**El cerebro se calcula en Rust; el navegador solo dibuja.** La forma (`dominio/anatomia.rs`) crece por escalones
+con la cantidad de nodos, para que con más proyectos nada quede encimado, y su geometría llega ya armada: corteza con
+relieve y circunvoluciones, las cisuras central y de Silvio, lóbulo temporal, cuerpo calloso, fibras del núcleo a la
+corteza, cerebelo y tronco. El lugar de cada nodo (`dominio/disposicion.rs`) también: cada proyecto tiene su sitio en
+el hemisferio del código con sus notas y archivos alrededor, y la memoria general se agrupa por carpeta en el otro. Es
+determinista: el mismo mapa da siempre las mismas posiciones, así que la memoria visual no se baraja al recargar.
+Antes lo resolvía el navegador con una simulación de fuerzas cuadro a cuadro que comparaba todos los nodos contra
+todos (0,7 ms por cuadro con 400 nodos, 28 ms con 2 500); ahora es una pasada por nodo (0,005 ms).
+
+El panel **Archivos de la sesión** es un historial: lo último que se tocó arriba y, por archivo, su carpeta, las
+líneas agregadas y quitadas desde el último commit, cuántas veces se editó y se leyó, su tamaño y su capa de
+arquitectura. Los archivos tocados fuera del proyecto en curso aparecen aparte, con su ruta.
+
+**Pensado para muchos proyectos.** Todos los proyectos llevan su etiqueta, los enlaces se atenúan en reposo según
+cuántos hay y se encienden al pasar el puntero, y la memoria que habla de un proyecto queda enfrente de él, al otro
+lado de la cisura. Lo que la IA toca de verdad se marca con un anillo (azul leyó, naranja editó, verde creó) que se
+apaga solo, el recorrido de la sesión se dibuja de archivo en archivo y el proyecto en curso lleva un anillo blanco
+fijo. Arriba hay botones para esconder cada apartado (teclas 1 a 5, y 0 para dejar solo el cerebro) y una leyenda
+explica cada forma, color y línea; lo elegido se recuerda entre visitas.
+
 ## Configuración
 
 Todo vive en `~/.brainhud/` (o en `BRAINHUD_DATOS`): `brainhud.db` y `config.json`. No se usa la carpeta de datos del
