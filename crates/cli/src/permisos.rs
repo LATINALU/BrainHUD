@@ -8,20 +8,34 @@ use brainhud_infraestructura::permiso::{candidatos, Candidatos, Permiso, FUENTES
 
 use crate::app::App;
 
-/// Concede el permiso: estas carpetas de proyectos y estas memorias de agentes. Lanza el indexado.
-pub fn conceder(app: &App, carpetas: Vec<String>, memorias: Vec<String>) -> anyhow::Result<String> {
-    let mut c = Config::cargar(&app.datos);
+fn guardar_permiso(
+    datos: &std::path::Path,
+    ahora: i64,
+    carpetas: Vec<String>,
+    memorias: Vec<String>,
+) -> anyhow::Result<Config> {
+    let mut c = Config::cargar(datos);
+    let pidio_carpetas = !carpetas.is_empty();
     let validas: Vec<String> = carpetas
         .into_iter()
         .map(|x| x.replace('\\', "/").trim_end_matches('/').to_string())
         .filter(|x| std::path::Path::new(x).is_dir())
         .collect();
-    if !validas.is_empty() {
-        c.raices_proyectos = validas;
-    }
+    anyhow::ensure!(
+        !pidio_carpetas || !validas.is_empty(),
+        "ninguna de las carpetas indicadas existe"
+    );
+    c.raices_proyectos = validas;
     let memorias: Vec<String> = memorias.into_iter().filter(|m| FUENTES.iter().any(|f| f.id == m)).collect();
-    c.permiso = Some(Permiso { concedido: true, cuando: app.ahora(), memorias: memorias.clone() });
-    c.guardar(&app.datos)?;
+    c.permiso = Some(Permiso { concedido: true, cuando: ahora, memorias });
+    c.guardar(datos)?;
+    Ok(c)
+}
+
+/// Concede el permiso: estas carpetas de proyectos y estas memorias de agentes. Lanza el indexado.
+pub fn conceder(app: &App, carpetas: Vec<String>, memorias: Vec<String>) -> anyhow::Result<String> {
+    let c = guardar_permiso(&app.datos, app.ahora(), carpetas, memorias)?;
+    let memorias = c.permiso().memorias;
     // Indexar ya, en segundo plano.
     App::abrir()?.indexar_y_analizar_en_fondo();
     Ok(format!(
@@ -160,17 +174,60 @@ pub fn recordar(app: &App, nombre: &str, descripcion: &str, cuerpo: &str, tipo: 
             cuerpo.trim()
         )
     };
-    std::fs::write(&ruta, &texto)?;
+    brainhud_infraestructura::disco::escribir_atomico(&ruta, texto.as_bytes())?;
     // Índice de la memoria propia, una línea por nota.
     let indice = carpeta.join("MEMORY.md");
     let mut idx = std::fs::read_to_string(&indice).unwrap_or_else(|_| "# Memoria de BrainHUD (todos los agentes)\n\n".into());
     if !idx.contains(&format!("({slug}.md)")) {
         idx.push_str(&format!("- [{}]({slug}.md) — {}\n", una_linea(nombre), brainhud_dominio::texto::recortar(&una_linea(descripcion), 150)));
-        std::fs::write(&indice, idx)?;
+        brainhud_infraestructura::disco::escribir_atomico(&indice, idx.as_bytes())?;
     }
     // Se indexa ya, para que la próxima búsqueda de cualquier agente la vea.
     let r = brainhud_infraestructura::config::normalizar(&ruta);
     let doc = DocumentoCrudo { ruta: r.clone(), texto, modificada: app.ahora(), tipo: None, proyecto: None };
     let _ = app.almacen.guardar_nota(&Nota::desde_documento(&doc));
     Ok(format!("Guardado en la memoria universal: {r}"))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn conceder_solo_memorias_no_hereda_raices_de_fabrica() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = guardar_permiso(tmp.path(), 100, Vec::new(), vec!["claude".into()]).unwrap();
+        assert!(
+            c.raices_proyectos.is_empty(),
+            "sin carpetas elegidas no debe indexar las de fábrica: {:?}",
+            c.raices_proyectos
+        );
+        assert!(c.permiso().concedido);
+        assert_eq!(c.permiso().memorias, vec!["claude"]);
+
+        let recargada = Config::cargar(tmp.path());
+        assert!(recargada.raices_proyectos.is_empty());
+        assert_eq!(recargada.permiso().memorias, vec!["claude"]);
+    }
+
+    #[test]
+    fn conceder_rechaza_si_ninguna_carpeta_existe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inexistente = tmp.path().join("no_existe").to_string_lossy().into_owned();
+        let res = guardar_permiso(tmp.path(), 100, vec![inexistente], Vec::new());
+        assert!(res.is_err());
+        assert!(!Config::cargar(tmp.path()).permiso().concedido);
+    }
+
+    #[test]
+    fn conceder_guarda_solo_carpetas_validas_elegidas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codigo = tmp.path().join("mi_codigo");
+        std::fs::create_dir_all(&codigo).unwrap();
+        let ruta = codigo.to_string_lossy().into_owned();
+        let c = guardar_permiso(tmp.path(), 200, vec![ruta], vec!["codex".into(), "desconocida".into()]).unwrap();
+        assert_eq!(c.raices_proyectos.len(), 1);
+        assert!(c.raices_proyectos[0].ends_with("mi_codigo"));
+        assert_eq!(c.permiso().memorias, vec!["codex"]);
+    }
 }
