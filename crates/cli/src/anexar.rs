@@ -91,14 +91,14 @@ pub fn anexar(app: &App, agente: &str, pedido: Option<&str>, titulo: Option<&str
         let _ = writeln!(t, "  proyecto: {id}");
     }
     let _ = write!(t, "  actualizado: {hoy}\n---\n\n{}\n", cuerpo.trim());
-    std::fs::write(&ruta, &t)?;
+    brainhud_infraestructura::disco::escribir_atomico(&ruta, t.as_bytes())?;
     // Índice de lo que anexaron los editores.
     let indice = carpeta.parent().unwrap().join("MEMORY.md");
     let mut idx = std::fs::read_to_string(&indice).unwrap_or_else(|_| "# Contexto que anexaron los editores de IA\n\n".into());
     let rel = format!("{agente}/{base}.md");
     if !idx.contains(&format!("({rel})")) {
         let _ = writeln!(idx, "- [{agente} · {nombre_p}]({rel}) — {}", brainhud_dominio::texto::recortar(&desc, 150));
-        std::fs::write(&indice, idx)?;
+        brainhud_infraestructura::disco::escribir_atomico(&indice, idx.as_bytes())?;
     }
     let r = normalizar(&ruta);
     let doc = DocumentoCrudo { ruta: r.clone(), texto: t, modificada: app.ahora(), tipo: None, proyecto: pr.as_ref().map(|(id, _)| id.clone()) };
