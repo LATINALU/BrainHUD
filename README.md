@@ -60,10 +60,6 @@ automático), al editar un archivo (quién lo usa, qué pruebas correr, guardiá
 `~/.cursor/hooks.json`, `hooks` en la `config.json` de Devin y `~/.copilot/hooks/brainhud.json`. Cursor y Copilot no
 dejan agregar contexto al pedido desde un hook: ahí solo se anota la actividad y el contexto va por MCP.
 
-Claude Code es el único que hoy recibe además el contexto automático por hooks (al iniciar sesión, en cada pedido y al
-editar). Los demás usan las herramientas MCP y las instrucciones; Codex, Gemini, Antigravity, Cursor, Devin y Copilot ya
-tienen hooks propios y son el siguiente paso.
-
 ### La memoria universal
 
 `recordar` (herramienta MCP) guarda una nota en `~/.brainhud/memory/` con el mismo formato que la memoria de Claude Code
@@ -304,7 +300,7 @@ como cualquier archivo que Claude abre.
 cargo test
 ```
 
-28 pruebas: reglas de texto, puntaje, tramos y decisiones, salud, notas parecidas, aprendizaje, extractores por lenguaje y una de punta
+Más de 150 pruebas: reglas de texto, puntaje, tramos y decisiones, salud, notas parecidas, aprendizaje, extractores por lenguaje y una de punta
 a punta (memoria y proyectos inventados → indexar → buscar código y temas → aprender → borrar).
 
 ## Cómo se paga solo

@@ -10,14 +10,20 @@ pub const MAX_LINEAS: u32 = 400;
 
 /// Archivos que nunca se muestran aunque estén indexados.
 fn delicado(ruta: &str) -> bool {
-    let r = ruta.to_lowercase();
+    let r = ruta.replace('\\', "/").to_lowercase();
     let base = r.rsplit('/').next().unwrap_or(&r);
     base.starts_with(".env")
         || base.contains("secret")
         || base.contains("credential")
         || base.starts_with("id_rsa")
+        || base.starts_with("id_ed25519")
+        || base.starts_with("id_ecdsa")
         || base.ends_with(".pem")
         || base.ends_with(".key")
+        || base.ends_with(".p12")
+        || base.ends_with(".pfx")
+        || base == ".npmrc"
+        || base == ".netrc"
         || r.contains("/.ssh/")
 }
 
@@ -84,5 +90,13 @@ mod pruebas {
         assert_eq!(partir_ruta("C:/a/b.rs:10-20"), ("C:/a/b.rs".into(), Some(10), Some(20)));
         assert_eq!(partir_ruta("C:/a/b.rs"), ("C:/a/b.rs".into(), None, None));
         assert!(delicado("C:/x/.env.local"));
+        assert!(delicado("/home/u/keys/id_ed25519"));
+        assert!(delicado("/home/u/.ssh/config"));
+        assert!(delicado("C:\\x\\id_ecdsa"));
+        assert!(delicado("/app/cert.p12"));
+        assert!(delicado("/app/cert.pfx"));
+        assert!(delicado("/home/u/.npmrc"));
+        assert!(delicado("/home/u/.netrc"));
+        assert!(!delicado("C:/app/src/main.rs"));
     }
 }
