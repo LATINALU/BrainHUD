@@ -137,7 +137,12 @@ impl<'a, A: Almacen + Lotes> Indexar<'a, A> {
             let manejadores: Vec<_> = archivos
                 .chunks(trozo)
                 .map(|parte| {
-                    s.spawn(move || {
+                    // Pila grande: el árbol de sintaxis de un archivo muy anidado (generado, minificado)
+                    // se recorre en profundidad y con los 2 MB por defecto tumbaba el proceso.
+                    std::thread::Builder::new()
+                        .name("brainhud-indexar".into())
+                        .stack_size(PILA_HILO_INDEXAR)
+                        .spawn_scoped(s, move || {
                         let mut ok = Vec::with_capacity(parte.len());
                         let mut mal = Vec::new();
                         for a in parte {
@@ -160,6 +165,7 @@ impl<'a, A: Almacen + Lotes> Indexar<'a, A> {
                         }
                         (ok, mal)
                     })
+                    .expect("no se pudo crear un hilo de indexado (sin memoria)")
                 })
                 .collect();
             manejadores.into_iter().filter_map(|m| m.join().ok()).collect()
@@ -183,6 +189,9 @@ pub fn lenguajes_finales(marcadores: &[String], archivos: &[ArchivoFuente]) -> V
         por_archivos
     }
 }
+
+/// Pila de cada hilo de indexado (ver el comentario donde se crean).
+const PILA_HILO_INDEXAR: usize = 64 * 1024 * 1024;
 
 /// Los lenguajes con más archivos (hasta 3, y cada uno con al menos el 10 % de los archivos).
 pub fn lenguajes_de_archivos(archivos: &[ArchivoFuente]) -> Vec<String> {
