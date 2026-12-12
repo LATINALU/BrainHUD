@@ -12,8 +12,37 @@ aprende (`recordar`) lo saben todos los demás.
   `~/.brainhud`; nada se sube a ningún lado. `brainhud permiso --revocar` borra el índice.
 - **Cualquier agente.** `brainhud instalar` lo conecta con Codex, Gemini CLI, Antigravity, Cursor, Devin Local,
   GitHub Copilot, Cline, Roo Code, OpenCode, Kilo Code, NodeCode y Zed (y con Claude Code como plugin, con hooks).
+- **También desde otra máquina.** `brainhud serve` comparte, en solo lectura y por tu red privada (Tailscale), solo los
+  proyectos que elijas con un agente que vive en otra computadora o VM. Ver [Acceso remoto](#acceso-remoto-un-agente-en-otra-máquina).
+
+| Recién instalado: no lee nada hasta que tú eliges | Con uso real: 20 proyectos, 250 mil símbolos y agentes trabajando |
+|---|---|
+| ![El HUD con el cerebro vacío: pantalla «Crea tu cerebro» con las carpetas y memorias que se pueden permitir](docs/img/cerebro-vacio.jpg) | ![El HUD de un cerebro muy usado: proyectos como hexágonos, el núcleo pensando, archivos de la sesión a la izquierda y el flujo de acciones del agente a la derecha](docs/img/cerebro-en-uso.jpg) |
+
+*La segunda captura usa un cerebro de demostración armado con 20 repositorios públicos de herramientas para agentes y
+sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
+
+## Novedades de la 0.7.1
+
+- **Acceso remoto (`brainhud serve`).** El MCP de siempre, ahora por HTTP para un agente en otra máquina: índice
+  aparte solo con los proyectos que compartes (lo demás ni existe para el servidor), claves con huella SHA-256
+  revocables al instante, secretos fuera (archivos `.env`/llaves y tokens tapados en el texto), límite de pedidos y
+  auditoría sin contenido. Guía paso a paso en [docs/REMOTO.md](docs/REMOTO.md).
+- **Notas desde agentes remotos con tu visto bueno.** Lo que un agente remoto quiere `recordar` llega a una bandeja
+  (`brainhud bandeja`): tú lo apruebas o lo rechazas, ves si ya tenías algo parecido y queda firmado con su origen.
+- **Binarios listos para Windows, macOS (Apple Silicon e Intel) y Linux** en
+  [Releases](https://github.com/LATINALU/BrainHUD/releases), con `SHA256SUMS.txt`. Cada release se prueba instalándola
+  en un Linux limpio, sin Rust: bajar, iniciar, indexar y buscar en español.
+- **Menos ruido en el contexto.** Las fichas que BrainHUD escribe solo de cada proyecto ya no salen como «parecidas» a
+  todo y en `sobre` piden de verdad hablar del tema.
+- **Lenguaje correcto de cada proyecto.** Sale de sus archivos de código reales: un `package.json` de herramientas ya
+  no hace pasar por JavaScript a un proyecto Python.
+- **Arranque más claro.** `brainhud estado` dice qué hacer si el índice sigue vacío tras `iniciar`.
 
 ## Empezar
+
+**Sin Rust:** baja el `.zip` de tu sistema desde [Releases](https://github.com/LATINALU/BrainHUD/releases), ábrelo y
+usa `bin/brainhud` (en Windows, `bin\brainhud.exe`). **Con Claude Code:** instálalo como plugin (ver [Instalar](#instalar)).
 
 ```
 brainhud iniciar          # elige qué carpetas de proyectos y qué memorias de agentes puede leer
