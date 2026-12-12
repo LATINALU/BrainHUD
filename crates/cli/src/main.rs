@@ -15,6 +15,7 @@ mod lectura;
 mod mcp;
 mod padre;
 mod permisos;
+mod serve;
 mod vigia;
 
 use anyhow::{anyhow, Result};
@@ -248,6 +249,40 @@ enum Orden {
     AbrirHud { estado: Option<String> },
     /// Servidor MCP por stdio.
     Mcp,
+    /// MCP remoto por HTTP (solo lectura) con los proyectos que elijas: para un agente en otra máquina
+    /// (publícalo con `tailscale serve`, que pone HTTPS). Necesita una clave (`brainhud clave crear`).
+    Serve {
+        #[arg(long)]
+        puerto: Option<u16>,
+        /// IP donde escuchar (por defecto solo esta máquina).
+        #[arg(long, default_value = "127.0.0.1")]
+        escuchar: String,
+        /// Permite escuchar en una IP que no es local (con aviso).
+        #[arg(long)]
+        permitir_red: bool,
+        /// Proyectos compartidos, separados por coma (si no, config.json → remoto.proyectos).
+        #[arg(long, value_delimiter = ',')]
+        proyectos: Vec<String>,
+        /// No sumar notas generales de memoria (solo las de esos proyectos).
+        #[arg(long)]
+        sin_memoria: bool,
+    },
+    /// Notas que propusieron agentes remotos: lista | ver <id> | aprobar <id> | rechazar <id>
+    Bandeja {
+        #[arg(default_value = "lista")]
+        accion: String,
+        id: Option<String>,
+    },
+    /// Claves del acceso remoto: crear --nombre <quien> [--recordar] | lista | revocar <nombre> | auditoria
+    Clave {
+        accion: String,
+        objetivo: Option<String>,
+        #[arg(long)]
+        nombre: Option<String>,
+        /// Además de leer, deja guardar notas (`recordar`).
+        #[arg(long)]
+        recordar: bool,
+    },
     /// Hook de Claude Code u otro agente (`--agente <id>`): inicio | pedido | herramienta | antes | fin (lee el evento por stdin).
     Hook {
         evento: String,
@@ -268,6 +303,16 @@ fn main() {
     if let Err(e) = correr(cli.orden) {
         eprintln!("brainhud: {e:#}");
         std::process::exit(1);
+    }
+}
+
+/// Qué decir cuando el índice está vacío: o se está llenando en segundo plano, o hay que correr
+/// `indexar` (el indexado de fondo de `iniciar` puede no arrancar en algunos entornos aislados).
+fn aviso_indice_vacio(indexando: bool) -> &'static str {
+    if indexando {
+        "Se está indexando en segundo plano: espera unos segundos y vuelve a mirar `brainhud estado`."
+    } else {
+        "El índice está vacío. Si acabas de correr `iniciar`, espera unos segundos; si sigue en 0, corre `brainhud indexar` (lo hace en primer plano y muestra el avance)."
     }
 }
 
@@ -298,6 +343,9 @@ fn diagnostico(app: &App) -> Result<String> {
     writeln!(o, "Índice:  {edad}")?;
     for k in ["proyectos", "notas", "archivos", "simbolos", "habilidades", "toques", "lazos"] {
         writeln!(o, "  {k:<12} {}", n(k))?;
+    }
+    if n("proyectos") == 0 && n("notas") == 0 {
+        writeln!(o, "  → {}", aviso_indice_vacio(app::Cerrojo::ocupado(&app.datos)))?;
     }
 
     let mut falta: Vec<String> = Vec::new();
@@ -666,6 +714,15 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
         }
         Orden::Mcp => mcp::servir(&app)?,
+        Orden::Serve { puerto, escuchar, permitir_red, proyectos, sin_memoria } => {
+            let puerto = puerto.unwrap_or(app.config.remoto.puerto);
+            serve::servir(&app, serve::OpcionesServe { puerto, escuchar, permitir_red, proyectos, sin_memoria })?
+        }
+        Orden::Bandeja { accion, id } => println!("{}", serve::bandeja(&app, &accion, id.as_deref())?),
+        Orden::Clave { accion, objetivo, nombre, recordar } => {
+            let nombre = nombre.or(objetivo);
+            println!("{}", serve::clave(&app.datos, &accion, nombre.as_deref(), recordar)?)
+        }
         Orden::Hud { auto: true, .. } => hud::abrir_automatico(&app)?,
         Orden::Hud { puerto, sin_navegador, quedarse, fondo, .. } => hud::servir(app, puerto, !sin_navegador, quedarse, fondo)?,
         Orden::Anexar { archivo, agente, proyecto, titulo } => {

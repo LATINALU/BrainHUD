@@ -10,9 +10,12 @@ brainhud-aplicacion = { path = "../aplicacion" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+anyhow.workspace = true
 regex.workspace = true
 ignore.workspace = true
 rusqlite.workspace = true
+sha2 = "0.10"
+getrandom = "0.3"
 tree-sitter = "0.25"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"

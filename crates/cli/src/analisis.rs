@@ -16,7 +16,7 @@ use brainhud_infraestructura::config::normalizar;
 
 use crate::app::App;
 
-const MARCA: &str = "Generado por `brainhud analizar`";
+const MARCA: &str = brainhud_dominio::nota::MARCA_GENERADA;
 
 fn leer(r: &str) -> Option<String> {
     std::fs::read_to_string(r).ok()

@@ -12,6 +12,10 @@ use brainhud_dominio::Resultado;
 
 use crate::codigo::BuscarCodigo;
 
+/// Cobertura mínima para que una nota generada por `brainhud analizar` aparezca en `sobre`
+/// (antes entraban con 23 % por compartir la plantilla con todas).
+const COBERTURA_MINIMA_GENERADA: f64 = 0.6;
+
 #[derive(Debug, Clone)]
 pub struct OpcionesSobre {
     pub leer_primero: usize,
@@ -135,6 +139,10 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
             } else {
                 0.0
             };
+            // Las notas generadas (análisis de proyecto) solo entran si de verdad hablan del tema.
+            if nota.es_generada() && cob < COBERTURA_MINIMA_GENERADA {
+                continue;
+            }
             let p = puntaje(cand.bm25, cob, nota.tipo.peso(), 0.0, mismo);
 
             if nota.tipo == TipoNota::Indice {

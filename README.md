@@ -134,8 +134,10 @@ que la misma regla parte y raíza al indexar y al buscar.
 
 Con Claude Code se instala como plugin (abajo); con cualquier otro agente, baja o compila el binario y corre `brainhud iniciar` y `brainhud instalar`.
 
-**Con una versión publicada (sin Rust).** Baja de *Releases* el `.zip` de tu sistema (`windows-x64`, `macos-arm64`,
-`macos-x64`, `linux-x64`), descomprímelo donde quieras dejarlo y regístralo:
+**Con una versión publicada (sin Rust).** Baja de [Releases](https://github.com/LATINALU/BrainHUD/releases) el `.zip`
+de tu sistema (`windows-x64`, `macos-arm64`, `macos-x64`, `linux-x64`; las versiones con binarios empiezan en la 0.7.1),
+comprueba su huella con `sha256sum -c SHA256SUMS.txt` (en Windows: `Get-FileHash`), descomprímelo donde quieras dejarlo
+y regístralo:
 
 ```
 claude plugin marketplace add /ruta/a/brainhud
@@ -291,6 +293,39 @@ cada arranque, así que una carpeta de código nueva se ve sola); `brainhud conf
 | `presupuesto` | `{"por_pedido": 2500, "por_sesion": 40000}` | Topes del contexto automático, en caracteres |
 | `pedir_dependencias` | `true` | Al iniciar sesión, pedir que se instalen ECC y CLI-Anything si faltan |
 
+## Acceso remoto (un agente en otra máquina)
+
+`brainhud serve` sirve el mismo MCP por HTTP (Streamable HTTP, `POST /mcp`) para que un agente en otra computadora
+consulte tu cerebro en vivo. **Solo lectura** por defecto y **solo con los proyectos que elijas**.
+
+```
+brainhud clave crear --nombre mi-agente          # muestra la clave UNA vez; en disco queda solo su huella SHA-256
+brainhud serve --proyectos tienda,brainhud  # o config.json → "remoto": { "proyectos": [...] }
+tailscale serve --bg --https=443 http://127.0.0.1:8790   # HTTPS con certificado en tu nombre MagicDNS
+```
+
+El agente remoto se conecta a `https://<tu-pc>.<tailnet>.ts.net/mcp` con `Authorization: Bearer <clave>`.
+
+Qué garantiza:
+
+- **Lo no compartido no existe.** `serve` arma un índice aparte (`<datos>/remoto`) solo con esos proyectos: lo demás no
+  aparece en ninguna respuesta ni en conteos. Las notas generales de memoria entran solo si nombran un proyecto
+  compartido y ninguno oculto (`--sin-memoria` las deja fuera).
+- **Secretos fuera.** `.env*`, llaves (`*.pem`, `*.key`, `id_rsa`…), `credentials*` y `.ssh/` nunca se indexan ni se
+  sirven, y lo que sale pasa por un filtro que tapa tokens reconocibles (GitHub, AWS, Stripe, OpenAI/Anthropic, JWT,
+  bloques de llave privada, `PASSWORD=…`).
+- **Herramientas por alcance.** Lectura: `sobre`, `buscar_codigo`, `ver_codigo`, `proyectos`, `mapa_repo`, `impacto`,
+  `parecidas`. `recordar` necesita una clave creada con `--recordar`. El resto (permisos, instalar…) nunca se sirve.
+- **Escritura con revisión.** Con una clave `--recordar`, lo que el agente remoto quiere guardar no entra a tu memoria:
+  queda en una bandeja (`brainhud bandeja` → `ver`, `aprobar`, `rechazar`) con su origen (`remoto:<clave>`) y, si se
+  parece a una nota que ya tienes, con el enlace a ella; si es casi igual, ni se encola. Al iniciar sesión, tu agente te
+  avisa si hay propuestas. Para un proyecto de confianza: `remoto.auto_aprobar`.
+- **Revocable al instante.** `brainhud clave revocar mi-agente`: desde el siguiente pedido, 401. También basta cortar `serve`.
+- **Solo esta máquina** salvo `--escuchar <ip> --permitir-red` (con aviso). Se revisa `Origin` contra DNS rebinding,
+  hay límite de pedidos por minuto y clave (`remoto.por_minuto`), y cada pedido queda en `<datos>/remoto/auditoria.jsonl`
+  sin el contenido de la consulta (`brainhud clave auditoria`).
+- `GET /salud` responde sin clave y sin datos sensibles: versión, cuántos proyectos se comparten y la última indexación.
+
 ## Privacidad
 
 Nada sale de tu computadora: no hay red, ni telemetría. La base guarda rutas, firmas, comentarios de documentación y el
@@ -304,8 +339,9 @@ como cualquier archivo que Claude abre.
 cargo test
 ```
 
-28 pruebas: reglas de texto, puntaje, tramos y decisiones, salud, notas parecidas, aprendizaje, extractores por lenguaje y una de punta
-a punta (memoria y proyectos inventados → indexar → buscar código y temas → aprender → borrar).
+Más de 150 pruebas: reglas de texto, puntaje, tramos y decisiones, salud, notas parecidas, aprendizaje, extractores por
+lenguaje, grafo de referencias, guardián de arquitectura, instalador y una de punta a punta (memoria y proyectos
+inventados → indexar → buscar código y temas → aprender → borrar). Corren en Windows, macOS y Linux en cada cambio.
 
 ## Cómo se paga solo
 

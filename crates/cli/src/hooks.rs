@@ -228,6 +228,13 @@ fn inicio(app: &App, e: &Value) -> anyhow::Result<()> {
     if analizando {
         t.push_str(" BrainHUD está analizando los proyectos del usuario en segundo plano (una memoria por proyecto); avísale en una línea.");
     }
+    // Notas que propusieron agentes remotos (`brainhud serve`): las decide el usuario.
+    let pendientes = brainhud_infraestructura::remoto::Bandeja::en(&app.datos).listar().len();
+    if pendientes > 0 {
+        t.push_str(&format!(
+            " Hay {pendientes} nota(s) propuesta(s) por agentes remotos esperando revisión: avísale al usuario en una línea (`brainhud bandeja`)."
+        ));
+    }
     if let Some(p) = &actual {
         t.push_str(&format!(
             " Proyecto actual: {p} (para orientarte, `mapa_repo` antes de leer archivo por archivo; tras un cambio, `pruebas`)."

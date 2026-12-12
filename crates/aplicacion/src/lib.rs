@@ -14,6 +14,7 @@ pub mod medico;
 pub mod parecidas;
 pub mod proyectos;
 pub mod reglas;
+pub mod remoto;
 pub mod salud;
 pub mod sobre;
 

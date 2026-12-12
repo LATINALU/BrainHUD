@@ -80,7 +80,15 @@ pub struct Nota {
     pub encabezado_completo: bool,
 }
 
+/// Marca que lleva una nota escrita por `brainhud analizar` (se reescribe sola).
+pub const MARCA_GENERADA: &str = "Generado por `brainhud analizar`";
+
 impl Nota {
+    /// Si la escribió BrainHUD solo (análisis de proyecto): es plantilla, no algo que decidió alguien.
+    pub fn es_generada(&self) -> bool {
+        self.cuerpo.contains(MARCA_GENERADA)
+    }
+
     /// Si la nota vive en una carpeta de memoria de Claude Code.
     pub fn es_memoria(&self) -> bool {
         self.ruta.contains("/memory/")
@@ -264,6 +272,21 @@ mod pruebas {
         assert_eq!(e.tipo.as_deref(), Some("project"));
         assert!(cuerpo.starts_with("Cuerpo"));
         assert_eq!(extraer_enlaces(cuerpo), vec!["otra-nota", "user_preferences"]);
+    }
+
+    #[test]
+    fn reconoce_las_notas_que_escribe_analizar() {
+        let doc = |texto: &str| crate::puertos::DocumentoCrudo {
+            ruta: "/m/memory/proyectos/x.md".into(),
+            texto: texto.into(),
+            modificada: 0,
+            tipo: None,
+            proyecto: None,
+        };
+        let generada = Nota::desde_documento(&doc(&format!("# x\n\n> {MARCA_GENERADA} el 1 dic")));
+        let propia = Nota::desde_documento(&doc("# Decisión\n\nUsar SQLite."));
+        assert!(generada.es_generada());
+        assert!(!propia.es_generada());
     }
 
     #[test]

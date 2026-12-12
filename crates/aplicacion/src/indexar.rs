@@ -93,10 +93,12 @@ impl<'a, A: Almacen + Lotes> Indexar<'a, A> {
                 }
             };
             inf.archivos_total += en_disco.len();
-            // Sin marcadores (solo `.git`, Python suelto…): los lenguajes salen de sus archivos.
-            if p.lenguajes.is_empty() && !en_disco.is_empty() {
+            // Los lenguajes salen de los archivos de código reales: un `package.json` de
+            // herramientas no convierte en JavaScript a un proyecto Python.
+            let lenguajes = lenguajes_finales(&p.lenguajes, &en_disco);
+            if lenguajes != p.lenguajes {
                 let mut p2 = p.clone();
-                p2.lenguajes = lenguajes_de_archivos(&en_disco);
+                p2.lenguajes = lenguajes;
                 self.almacen.guardar_proyecto(&p2)?;
             }
             let guardados = self.almacen.archivos_guardados(&p.id)?;
@@ -171,6 +173,17 @@ impl<'a, A: Almacen + Lotes> Indexar<'a, A> {
     }
 }
 
+/// Lenguajes de un proyecto: por sus archivos de código si tiene; si no, los de sus
+/// marcadores (`Cargo.toml`, `package.json`…).
+pub fn lenguajes_finales(marcadores: &[String], archivos: &[ArchivoFuente]) -> Vec<String> {
+    let por_archivos = lenguajes_de_archivos(archivos);
+    if por_archivos.is_empty() {
+        marcadores.to_vec()
+    } else {
+        por_archivos
+    }
+}
+
 /// Los lenguajes con más archivos (hasta 3, y cada uno con al menos el 10 % de los archivos).
 pub fn lenguajes_de_archivos(archivos: &[ArchivoFuente]) -> Vec<String> {
     let mut cuenta: std::collections::HashMap<&'static str, usize> = std::collections::HashMap::new();
@@ -195,5 +208,15 @@ mod pruebas {
         v.push(a(Lenguaje::Lua)); // menos del 10 %: no cuenta
         v.extend((0..3).map(|_| a(Lenguaje::JavaScript)));
         assert_eq!(lenguajes_de_archivos(&v), vec!["python", "javascript"]);
+    }
+
+    #[test]
+    fn un_package_json_no_tapa_un_proyecto_python() {
+        let a = |l| ArchivoFuente { ruta: String::new(), lenguaje: l, modificado: 0, tamano: 0 };
+        let archivos: Vec<ArchivoFuente> = (0..20).map(|_| a(Lenguaje::Python)).collect();
+        let marcadores = vec!["javascript".to_string(), "python".to_string()];
+        assert_eq!(lenguajes_finales(&marcadores, &archivos), vec!["python"]);
+        // Sin archivos de código, quedan los marcadores.
+        assert_eq!(lenguajes_finales(&marcadores, &[]), marcadores);
     }
 }

@@ -10,6 +10,7 @@ pub mod fuente;
 pub mod git;
 pub mod permiso;
 pub mod rachas;
+pub mod remoto;
 pub mod sqlite;
 
 use brainhud_dominio::puertos::Reloj;

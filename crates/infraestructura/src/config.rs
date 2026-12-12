@@ -45,6 +45,38 @@ pub struct Config {
     pub presupuesto: brainhud_dominio::presupuesto::Presupuesto,
     /// Al iniciar sesión, si faltan las dependencias (ECC, CLI-Anything), pedirle al agente que las ofrezca.
     pub pedir_dependencias: bool,
+    /// Acceso remoto (`brainhud serve`): qué proyectos se comparten y con qué límites.
+    pub remoto: ConfigRemota,
+}
+
+/// Lo que comparte `brainhud serve`. Sin proyectos, no comparte nada.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ConfigRemota {
+    /// Ids o nombres de los proyectos visibles por un cliente remoto.
+    pub proyectos: Vec<String>,
+    /// Sumar notas generales de memoria que nombren proyectos compartidos y ninguno oculto.
+    pub memoria: bool,
+    pub puerto: u16,
+    /// Pedidos por minuto y por clave.
+    pub por_minuto: u32,
+    /// Cada cuántos minutos se rehace el índice remoto mientras `serve` corre.
+    pub reindexar_min: u32,
+    /// Proyectos cuyas notas de agentes remotos (`recordar`) entran sin revisión.
+    pub auto_aprobar: Vec<String>,
+}
+
+impl Default for ConfigRemota {
+    fn default() -> Self {
+        Self {
+            proyectos: Vec::new(),
+            memoria: true,
+            puerto: 8790,
+            por_minuto: 120,
+            reindexar_min: 15,
+            auto_aprobar: Vec::new(),
+        }
+    }
 }
 
 impl Default for Config {
@@ -67,6 +99,7 @@ impl Default for Config {
             abrir_hud: true,
             presupuesto: Default::default(),
             pedir_dependencias: true,
+            remoto: ConfigRemota::default(),
         }
     }
 }

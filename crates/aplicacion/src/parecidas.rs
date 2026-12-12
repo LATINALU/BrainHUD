@@ -25,6 +25,12 @@ pub struct Parecidas<'a, A: RepositorioNotas + ?Sized> {
     pub almacen: &'a A,
 }
 
+/// Las notas que escribe `brainhud analizar` comparten plantilla y se parecen entre sí y a
+/// todo: no cuentan como «parecidas» (eran ruido en `parecidas` y en los avisos).
+fn sin_generadas(notas: Vec<Nota>) -> Vec<Nota> {
+    notas.into_iter().filter(|n| !n.es_generada()).collect()
+}
+
 fn armar(p: Parecido, notas: &[Nota]) -> Option<Parecida> {
     let n = notas.iter().find(|n| n.ruta == p.ruta)?;
     Some(Parecida {
@@ -42,7 +48,7 @@ fn armar(p: Parecido, notas: &[Nota]) -> Option<Parecida> {
 impl<'a, A: RepositorioNotas + ?Sized> Parecidas<'a, A> {
     /// Las notas más parecidas a una ya indexada. `None` si no existe.
     pub fn de_nota(&self, ruta: &str, n: usize, minimo: f64) -> Resultado<Option<Vec<Parecida>>> {
-        let notas = self.almacen.notas()?;
+        let notas = sin_generadas(self.almacen.notas()?);
         if !notas.iter().any(|x| x.ruta == ruta) {
             return Ok(None);
         }
@@ -53,7 +59,7 @@ impl<'a, A: RepositorioNotas + ?Sized> Parecidas<'a, A> {
 
     /// Las notas más parecidas a un documento (por ejemplo, una memoria recién escrita).
     pub fn de_documento(&self, doc: &DocumentoCrudo, n: usize, minimo: f64) -> Resultado<Vec<Parecida>> {
-        let notas = self.almacen.notas()?;
+        let notas = sin_generadas(self.almacen.notas()?);
         let nota = Nota::desde_documento(doc);
         let c = Comparador::nuevo(&notas);
         Ok(c.contra(&nota, n, minimo).into_iter().filter_map(|p| armar(p, &notas)).collect())
@@ -62,7 +68,7 @@ impl<'a, A: RepositorioNotas + ?Sized> Parecidas<'a, A> {
     /// Todos los pares desde `minimo`, sin los de la misma plantilla (dos `README.md` copiados
     /// entre proyectos se parecen a propósito); con `solo_memoria`, los de dos memorias.
     pub fn pares(&self, minimo: f64, solo_memoria: bool) -> Resultado<Vec<Par>> {
-        let notas = self.almacen.notas()?;
+        let notas = sin_generadas(self.almacen.notas()?);
         let c = Comparador::nuevo(&notas);
         let memoria: std::collections::HashSet<&str> =
             notas.iter().filter(|n| n.es_memoria()).map(|n| n.ruta.as_str()).collect();
@@ -76,7 +82,7 @@ impl<'a, A: RepositorioNotas + ?Sized> Parecidas<'a, A> {
     /// Busca una nota por ruta, por el final de la ruta o por su nombre.
     pub fn resolver(&self, que: &str) -> Resultado<Option<String>> {
         let que = que.replace('\\', "/");
-        let notas = self.almacen.notas()?;
+        let notas = sin_generadas(self.almacen.notas()?);
         if notas.iter().any(|n| n.ruta == que) {
             return Ok(Some(que));
         }

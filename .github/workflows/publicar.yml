@@ -18,7 +18,7 @@ jobs:
         include:
           - { os: windows-latest, nombre: windows-x64, binario: brainhud.exe }
           - { os: macos-latest, nombre: macos-arm64, binario: brainhud }
-          - { os: macos-13, nombre: macos-x64, binario: brainhud }
+          - { os: macos-15-intel, nombre: macos-x64, binario: brainhud }
           - { os: ubuntu-latest, nombre: linux-x64, binario: brainhud }
     runs-on: ${{ matrix.os }}
     steps:
@@ -46,14 +46,46 @@ jobs:
           name: brainhud-${{ matrix.nombre }}
           path: brainhud-${{ matrix.nombre }}.zip
 
-  publicar:
+  # Instalación limpia en Linux SIN Rust, como la haría cualquier persona (o un agente en su VM):
+  # bajar el zip, abrirlo, iniciar con una carpeta de ejemplo, indexar y buscar en español.
+  probar-linux:
     needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: brainhud-linux-x64
+      - name: Instalar desde el zip (sin Rust)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v cargo >/dev/null; then echo "(cargo existe en la imagen, pero no se usa)"; fi
+          unzip -q brainhud-linux-x64.zip
+          export BRAINHUD_DATOS="$PWD/datos"
+          B=./brainhud/bin/brainhud
+          "$B" --help > /dev/null
+          mkdir -p ejemplo/tienda/src
+          printf 'def guardar_partida(datos):\n    """Guarda la partida en disco."""\n    return datos\n' > ejemplo/tienda/src/juego.py
+          printf '[project]\nname = "tienda"\n' > ejemplo/tienda/pyproject.toml
+          (cd ejemplo/tienda && git init -q)
+          "$B" iniciar --carpeta "$PWD/ejemplo"
+          "$B" indexar
+          "$B" estado
+          "$B" codigo guardar partida | tee resultado.txt
+          grep -q guardar_partida resultado.txt
+
+  publicar:
+    needs: [compilar, probar-linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      - name: Huellas SHA-256
+        run: sha256sum brainhud-*.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          files: brainhud-*.zip
+          files: |
+            brainhud-*.zip
+            SHA256SUMS.txt

@@ -30,6 +30,13 @@ impl App {
         Ok(Self { datos, config, almacen })
     }
 
+    /// Un App sobre otra carpeta de datos (el índice remoto de `serve`), con la config dada.
+    pub fn abrir_en(datos: PathBuf, config: Config) -> Result<Self> {
+        fs::create_dir_all(&datos).with_context(|| format!("no pude crear {}", datos.display()))?;
+        let almacen = AlmacenSqlite::abrir(&datos.join("brainhud.db")).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(Self { datos, config, almacen })
+    }
+
     /// Métricas de lo que BrainHUD entregó en los últimos `dias` días.
     pub fn metricas(&self, dias: i64) -> anyhow::Result<brainhud_dominio::metricas::Metricas> {
         use brainhud_dominio::puertos::RepositorioAprendizaje;

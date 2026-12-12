@@ -25,6 +25,7 @@ pub mod presupuesto;
 pub mod proyecto;
 pub mod puertos;
 pub mod referencias;
+pub mod remoto;
 pub mod salud;
 pub mod simbolo;
 pub mod texto;

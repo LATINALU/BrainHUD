@@ -2,7 +2,7 @@
 //! en vivo. Pide una clave que va en la URL la primera vez y queda en una galleta;
 //! revisa el `Host` (contra el «DNS rebinding») y el `Origin` de los POST.
 
-mod http;
+pub(crate) mod http;
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};

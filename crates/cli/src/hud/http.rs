@@ -112,6 +112,7 @@ Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'
 pub fn responder(s: &mut TcpStream, codigo: u16, tipo: &str, cuerpo: &[u8], extra: &[(&str, String)]) -> io::Result<()> {
     let razon = match codigo {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         302 => "Found",
         400 => "Bad Request",
@@ -119,6 +120,7 @@ pub fn responder(s: &mut TcpStream, codigo: u16, tipo: &str, cuerpo: &[u8], extr
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        429 => "Too Many Requests",
         _ => "Internal Server Error",
     };
     let mut c = format!(
