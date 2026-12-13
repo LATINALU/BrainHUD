@@ -8,6 +8,7 @@
 //!   sesión no lo pague cada vez.
 //! - Paquetes npm: si existe `node_modules/<paquete>` dentro de la carpeta del plugin.
 //! - Fuentes: nombres de archivo en las carpetas de fuentes ([`crate::tipografia`]).
+//! - Acceso a Windows Terminal (solo Windows): si sigue el `.lnk` anotado ([`crate::terminal`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -182,6 +183,13 @@ impl InspectorDependencias for InspectorDisco {
                             obs.fuentes.insert(f.id.to_string());
                         }
                     }
+                    // Solo en Windows: fuera de Windows queda `None` y no se pide.
+                    Requisito::Terminal(_) => {
+                        if cfg!(windows) {
+                            let datos = self.cache.parent().unwrap_or(Path::new("."));
+                            obs.acceso_terminal = Some(crate::terminal::acceso_hecho(datos));
+                        }
+                    }
                 }
             }
         }
@@ -203,6 +211,7 @@ impl EjecutorPasos for EjecutorSistema {
         let (programa, argumentos, carpeta) = match paso {
             Paso::Comando { programa, argumentos, carpeta } => (programa, argumentos, carpeta),
             Paso::Fuente(f) => return crate::tipografia::instalar(f),
+            Paso::Terminal(t) => return crate::terminal::preparar(t, &crate::config::carpeta_datos()),
             Paso::Manual(_) => return Err(ErrorDominio::Invalido(paso.como_texto())),
         };
         let mut c = if cfg!(windows) && matches!(*programa, "claude" | "npm") {

@@ -11,6 +11,10 @@
 //! La consola de BrainHUD (la línea de estado con neuronas) viene con el plugin y siempre está; para
 //! su estilo con íconos y separadores necesita una Nerd Font, que no es un plugin sino una fuente.
 //!
+//! En Windows, además, un acceso en el escritorio que abre Windows Terminal ya preparado para esa
+//! consola (la consola clásica de `cmd` no puede dibujar el estilo powerline). Si Windows Terminal
+//! no está, se baja una versión fija de Microsoft, comprobada con su SHA-256.
+//!
 //! Aquí está el catálogo, cómo se evalúa lo que se vio en la máquina y qué pasos arreglan lo que falta.
 //! Mirar la máquina y ejecutar los pasos es de la infraestructura (puertos en [`crate::puertos`]).
 
@@ -55,6 +59,26 @@ pub struct Fuente {
 
 pub const NERD_FONT: Fuente = Fuente { id: "NerdFont", nombre: "JetBrainsMono Nerd Font Mono" };
 
+/// Windows Terminal portable: una versión fija, con su SHA-256, para no ejecutar nada que no se
+/// haya comprobado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Terminal {
+    pub nombre: &'static str,
+    pub version: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    /// Cómo se llama el perfil (y el acceso del escritorio) que abre la consola de BrainHUD.
+    pub perfil: &'static str,
+}
+
+pub const WINDOWS_TERMINAL: Terminal = Terminal {
+    nombre: "Windows Terminal",
+    version: "1.25.3131.0",
+    url: "https://github.com/microsoft/terminal/releases/download/v1.25.3131.0/Microsoft.WindowsTerminal_1.25.3131.0_x64.zip",
+    sha256: "273d6f1502eca1b5bd95c43f5d4d7ec72cc503df340102f8659717e5bead3437",
+    perfil: "BrainHUD",
+};
+
 /// Un plugin de Claude Code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plugin {
@@ -76,6 +100,8 @@ pub enum Requisito {
     PaquetesNode { muestra: &'static str },
     /// Una fuente instalada en la máquina.
     Fuente(Fuente),
+    /// En Windows: el acceso del escritorio a Windows Terminal con la consola de BrainHUD.
+    Terminal(Terminal),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +140,13 @@ pub const DEPENDENCIAS: &[Dependencia] = &[
         plugin: None,
         requisitos: &[Requisito::Fuente(NERD_FONT)],
     },
+    Dependencia {
+        id: "terminal",
+        nombre: "Acceso a la consola",
+        para_que: "un acceso en el escritorio que abre Windows Terminal con la consola de BrainHUD completa",
+        plugin: None,
+        requisitos: &[Requisito::Terminal(WINDOWS_TERMINAL)],
+    },
 ];
 
 /// Un plugin tal como lo registra Claude Code.
@@ -141,6 +174,9 @@ pub struct Observacion {
     /// Fuentes (por su `id`) que se encontraron instaladas.
     #[serde(default)]
     pub fuentes: BTreeSet<String>,
+    /// Si ya está el acceso del escritorio a Windows Terminal. `None` fuera de Windows (no aplica).
+    #[serde(default)]
+    pub acceso_terminal: Option<bool>,
 }
 
 /// Qué le falta a una dependencia.
@@ -160,6 +196,8 @@ pub enum Falta {
     PaquetesNode { ruta: String },
     /// Falta una fuente.
     Fuente(Fuente),
+    /// Falta el acceso del escritorio a Windows Terminal.
+    AccesoTerminal(Terminal),
 }
 
 impl Falta {
@@ -178,6 +216,7 @@ impl Falta {
             Self::ModulosPython(m) => format!("faltan módulos de Python: {}", m.join(", ")),
             Self::PaquetesNode { .. } => "faltan sus paquetes npm (Claude Code no los instala)".into(),
             Self::Fuente(f) => format!("necesita la fuente {} y no está instalada", f.nombre),
+            Self::AccesoTerminal(t) => format!("falta el acceso «{}» del escritorio a {}", t.perfil, t.nombre),
         }
     }
 }
@@ -227,6 +266,11 @@ pub fn evaluar(deps: &[Dependencia], obs: &Observacion) -> Vec<EstadoDependencia
                             faltas.push(Falta::Fuente(f));
                         }
                     }
+                    Requisito::Terminal(t) => {
+                        if obs.acceso_terminal == Some(false) {
+                            faltas.push(Falta::AccesoTerminal(t));
+                        }
+                    }
                 }
             }
             let Some(plugin) = d.plugin else {
@@ -271,6 +315,8 @@ pub enum Paso {
     Manual(String),
     /// Instalar una fuente para el usuario (viene incluida en BrainHUD; la copia y registra quien ejecuta).
     Fuente(Fuente),
+    /// Dejar Windows Terminal listo (bajarlo si falta) y crear el acceso del escritorio.
+    Terminal(Terminal),
 }
 
 impl Paso {
@@ -290,6 +336,10 @@ impl Paso {
             }
             Self::Manual(t) => t.clone(),
             Self::Fuente(f) => format!("instalar la fuente {} para tu usuario (viene incluida en BrainHUD)", f.nombre),
+            Self::Terminal(t) => format!(
+                "crear en el escritorio el acceso «{}» a {} (si no está, se baja la {} de Microsoft, comprobada con su SHA-256)",
+                t.perfil, t.nombre, t.version
+            ),
         }
     }
 }
@@ -325,6 +375,7 @@ pub fn pasos(deps: &[Dependencia], estados: &[EstadoDependencia]) -> Vec<Paso> {
                 }
                 // Viene incluida en BrainHUD: se instala sin internet ni administrador.
                 Falta::Fuente(f) => out.push(Paso::Fuente(*f)),
+                Falta::AccesoTerminal(t) => out.push(Paso::Terminal(*t)),
                 Falta::Python { minimo: (a, b), .. } => {
                     out.push(Paso::Manual(format!(
                         "Instala Python {a}.{b} o más nuevo ({PYTHON_INSTALAR}) y vuelve a correr `brainhud dependencias`."
@@ -419,6 +470,31 @@ mod pruebas {
     }
 
     #[test]
+    fn en_windows_sin_acceso_pide_crearlo_y_fuera_de_windows_no_aplica() {
+        let mut o = obs_completa();
+        o.acceso_terminal = Some(false);
+        let e = evaluar(DEPENDENCIAS, &o);
+        let terminal = e.iter().find(|x| x.id == "terminal").unwrap();
+        assert_eq!(terminal.faltas, vec![Falta::AccesoTerminal(WINDOWS_TERMINAL)]);
+        assert!(textos(&e).iter().any(|p| p.contains("acceso «BrainHUD»") && p.contains("SHA-256")), "{:?}", textos(&e));
+        assert!(aviso_inicio(&e).unwrap().usuario.contains("Acceso a la consola"));
+
+        o.acceso_terminal = Some(true);
+        assert!(evaluar(DEPENDENCIAS, &o).iter().all(EstadoDependencia::lista));
+        o.acceso_terminal = None;
+        assert!(evaluar(DEPENDENCIAS, &o).iter().all(EstadoDependencia::lista), "fuera de Windows no se pide");
+    }
+
+    #[test]
+    fn la_terminal_se_baja_de_microsoft_con_version_y_huella_fijas() {
+        let t = WINDOWS_TERMINAL;
+        assert!(t.url.starts_with("https://github.com/microsoft/terminal/releases/download/"));
+        assert!(t.url.contains(t.version));
+        assert_eq!(t.sha256.len(), 64);
+        assert!(t.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
     fn todo_instalado_no_pide_nada() {
         let e = evaluar(DEPENDENCIAS, &obs_completa());
         assert!(e.iter().all(EstadoDependencia::lista), "{e:?}");
@@ -429,7 +505,9 @@ mod pruebas {
     #[test]
     fn sin_plugins_pide_instalar_los_dos_por_su_marketplace() {
         let e = evaluar(DEPENDENCIAS, &obs_base());
-        assert!(e.iter().filter(|x| x.id != "consola").all(|x| x.faltas == vec![Falta::Plugin]), "{e:?}");
+        let con_plugin = |id: &str| DEPENDENCIAS.iter().any(|d| d.id == id && d.plugin.is_some());
+        assert!(e.iter().filter(|x| con_plugin(x.id)).all(|x| x.faltas == vec![Falta::Plugin]), "{e:?}");
+        assert!(e.iter().find(|x| x.id == "terminal").unwrap().lista(), "sin dato de Windows no se pide el acceso");
         assert!(e.iter().find(|x| x.id == "consola").unwrap().lista(), "con la fuente, la consola no pide nada");
         assert_eq!(
             textos(&e),

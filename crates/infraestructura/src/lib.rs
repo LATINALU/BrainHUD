@@ -7,6 +7,7 @@ pub mod disco;
 pub mod ecc;
 pub mod extractores;
 pub mod fuente;
+pub mod terminal;
 pub mod tipografia;
 pub mod git;
 pub mod patrones;

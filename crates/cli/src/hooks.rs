@@ -692,6 +692,9 @@ fn antes(app: &App, e: &Value) -> anyhow::Result<()> {
 /// Stop: Claude terminó de responder (el HUD vuelve a reposo).
 fn fin(app: &App, e: &Value) -> anyhow::Result<()> {
     anotar(app, e, TipoActividad::Fin, "", Vec::new());
+    if crate::contexto::toca_subir(app) {
+        app.subir_contexto_en_fondo();
+    }
     Ok(())
 }
 

@@ -6,6 +6,7 @@ mod antes_de_leer;
 mod anexar;
 mod app;
 mod consultas_grafo;
+mod contexto;
 mod formato;
 mod ganchos;
 mod hooks;
@@ -43,6 +44,29 @@ use app::App;
 struct Cli {
     #[command(subcommand)]
     orden: Orden,
+}
+
+#[derive(Subcommand)]
+enum AccionContexto {
+    /// La lista exacta de lo que subiría y de lo que queda fuera.
+    Ver,
+    /// Sube el contexto. La primera vez solo muestra la lista: con --si la aceptas y sube.
+    Subir {
+        #[arg(long)]
+        si: bool,
+        /// Sin salida (lo usa el hook de fin de sesión).
+        #[arg(long)]
+        silencioso: bool,
+    },
+    /// En una PC nueva: trae el contexto de dueño/repo. Lo que ya existe y es distinto no se pisa.
+    Bajar {
+        repo: String,
+        /// Reemplazar también lo que ya existe.
+        #[arg(long)]
+        pisar: bool,
+    },
+    /// Crea el repo privado dueño/nombre en GitHub (con `gh`) y lo anota.
+    Crear { repo: String },
 }
 
 #[derive(Subcommand)]
@@ -171,6 +195,11 @@ enum Orden {
         /// No preguntar antes de instalar.
         #[arg(long)]
         si: bool,
+    },
+    /// Repo privado de GitHub con tu contexto (notas, fichas de proyectos, skills propias) para una PC nueva.
+    Contexto {
+        #[command(subcommand)]
+        accion: AccionContexto,
     },
     /// Quita BrainHUD de todos los agentes donde esté (MCP, instrucciones, comandos y hooks). No borra tus datos.
     Desinstalar {
@@ -683,6 +712,20 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
             let inf = InstalarDependencias { inspector: &inspector, ejecutor: &EjecutorSistema, deps: DEPENDENCIAS }.ejecutar();
             print!("{}", formato::instalacion(&inf));
+        }
+        Orden::Contexto { accion } => {
+            let mut app = app;
+            match accion {
+                AccionContexto::Ver => print!("{}", contexto::mostrar(&app, &contexto::plan(&app))),
+                AccionContexto::Subir { si, silencioso } => match contexto::subir(&mut app, si) {
+                    Ok(l) if !silencioso => println!("{l}"),
+                    Ok(_) => {}
+                    Err(e) if silencioso => contexto::anotar_error(&app, &e),
+                    Err(e) => return Err(e),
+                },
+                AccionContexto::Bajar { repo, pisar } => println!("{}", contexto::bajar(&mut app, &repo, pisar)?),
+                AccionContexto::Crear { repo } => println!("{}", contexto::crear(&mut app, &repo)?),
+            }
         }
         Orden::Desinstalar { si } => {
             if !si {

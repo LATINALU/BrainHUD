@@ -10,6 +10,7 @@ pub mod aprendizaje;
 pub mod arquitectura;
 pub mod busqueda;
 pub mod citas;
+pub mod contexto;
 pub mod dependencias;
 pub mod disposicion;
 pub mod ecc;
