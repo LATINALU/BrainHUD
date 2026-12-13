@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "anyhow",
  "brainhud-aplicacion",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-aplicacion"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "brainhud-dominio",
  "serde",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-dominio"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "regex",
  "serde",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-infraestructura"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "anyhow",
  "brainhud-aplicacion",
