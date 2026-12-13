@@ -109,6 +109,13 @@ pub fn correr(cual: &str, agente: Option<&str>) {
             contexto("SessionStart", &t);
         }
     }
+    // Una vez al día, al empezar una sesión: respaldo automático de lo irremplazable (y poda de los viejos).
+    if cual == "inicio" {
+        // stderr de un hook no ensucia la charla, pero queda en el registro del editor.
+        if let Err(e) = brainhud_infraestructura::respaldo::automatico_si_toca(&app.datos, app.ahora()) {
+            eprintln!("brainhud: el respaldo automático falló: {e:#}");
+        }
+    }
     for entrada in &entradas {
         let r = match cual {
             "inicio" => inicio(&app, entrada),
