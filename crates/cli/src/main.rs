@@ -14,7 +14,9 @@ mod instalar;
 mod lectura;
 mod mcp;
 mod padre;
+mod patrones;
 mod permisos;
+mod respaldos;
 mod serve;
 mod vigia;
 
@@ -202,6 +204,11 @@ enum Orden {
         #[arg(long)]
         proponer: bool,
     },
+    /// Catálogo de arquitecturas para proyectos nuevos: sin acción las lista; ver, recomendar, aplicar o registrar una propia.
+    Arquitecturas {
+        #[command(subcommand)]
+        accion: Option<patrones::Accion>,
+    },
     /// Qué pruebas correr tras cambiar unos archivos (por defecto, los sin commit según git).
     Pruebas { proyecto: String, archivos: Vec<String> },
     /// Muestra la configuración; con --iniciar escribe el config.json de fábrica.
@@ -272,6 +279,18 @@ enum Orden {
         #[arg(default_value = "lista")]
         accion: String,
         id: Option<String>,
+    },
+    /// Respaldos de la memoria, la config y lo aprendido: crear [--con-indice] [--a <carpeta>] | lista | verificar [nombre] | restaurar <nombre> | podar
+    Respaldo {
+        #[arg(default_value = "lista")]
+        accion: String,
+        objetivo: Option<String>,
+        /// Carpeta de los respaldos (por defecto `<datos>/respaldos`); p. ej. una USB.
+        #[arg(long)]
+        a: Option<std::path::PathBuf>,
+        /// Incluye también el índice completo (grande; normalmente se regenera indexando).
+        #[arg(long)]
+        con_indice: bool,
     },
     /// Claves del acceso remoto: crear --nombre <quien> [--recordar] | lista | revocar <nombre> | auditoria
     Clave {
@@ -699,6 +718,7 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
         }
         Orden::Arquitectura { proyecto, proponer } => print!("{}", consultas_grafo::arquitectura(&app, &proyecto, proponer)?),
+        Orden::Arquitecturas { accion } => print!("{}", patrones::correr(&app.datos, accion)?),
         Orden::Pruebas { proyecto, archivos } => print!("{}", consultas_grafo::pruebas(&app, &proyecto, &archivos)?),
         Orden::Config { iniciar } => {
             let ruta = app.datos.join("config.json");
@@ -719,6 +739,10 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             serve::servir(&app, serve::OpcionesServe { puerto, escuchar, permitir_red, proyectos, sin_memoria })?
         }
         Orden::Bandeja { accion, id } => println!("{}", serve::bandeja(&app, &accion, id.as_deref())?),
+        Orden::Respaldo { accion, objetivo, a, con_indice } => {
+            let pedido = respaldos::Pedido { accion: &accion, objetivo: objetivo.as_deref(), a: a.as_deref(), con_indice };
+            println!("{}", respaldos::ejecutar(&app.datos, app.ahora(), pedido)?)
+        }
         Orden::Clave { accion, objetivo, nombre, recordar } => {
             let nombre = nombre.or(objetivo);
             println!("{}", serve::clave(&app.datos, &accion, nombre.as_deref(), recordar)?)

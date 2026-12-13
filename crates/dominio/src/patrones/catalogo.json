@@ -1,0 +1,432 @@
+[
+  {
+    "id": "capas",
+    "nombre": "Arquitectura en capas (N-tier)",
+    "alias": ["layered", "n-tier", "three-tier", "tres capas"],
+    "resumen": "Presentación, lógica de negocio y datos apiladas: cada capa solo usa la de abajo.",
+    "cuando_usar": ["CRUD y aplicaciones de gestión con reglas sencillas", "equipos que empiezan o proyectos con plazos cortos", "cuando el modelo de datos manda sobre el negocio"],
+    "cuando_no": ["dominios con reglas complejas que cambian seguido", "cuando la base de datos o el framework deben poder cambiarse"],
+    "complejidad": 1,
+    "escalabilidad": 2,
+    "tipos": ["backend", "web", "escritorio"],
+    "etiquetas": ["simple", "crud"],
+    "capas": [
+      { "nombre": "presentacion", "carpetas": ["presentacion", "presentation", "ui", "controllers", "api"], "que_va": "pantallas, controladores y rutas" },
+      { "nombre": "negocio", "carpetas": ["negocio", "business", "services", "servicios", "logic"], "que_va": "reglas y servicios de la aplicación" },
+      { "nombre": "datos", "carpetas": ["datos", "data", "persistence", "repositories", "dal"], "que_va": "acceso a base de datos y archivos" }
+    ],
+    "prohibido": [
+      { "desde": "datos", "hacia": ["negocio", "presentacion"], "por": "los datos no conocen a quien los usa" },
+      { "desde": "negocio", "hacia": ["presentacion"], "por": "la lógica no depende de la interfaz" }
+    ],
+    "estructura": "src/\n  presentacion/\n  negocio/\n  datos/",
+    "evoluciona_a": ["hexagonal", "monolito-modular"],
+    "combina_con": ["mvc"],
+    "fuentes": ["Fowler, Patterns of Enterprise Application Architecture (2002)"]
+  },
+  {
+    "id": "mvc",
+    "nombre": "Modelo-Vista-Controlador (MVC)",
+    "alias": ["model-view-controller"],
+    "resumen": "El modelo guarda datos y reglas, la vista los muestra y el controlador traduce lo que hace la persona.",
+    "cuando_usar": ["aplicaciones web renderizadas en el servidor (Rails, Django, Laravel, Spring MVC)", "prototipos y productos con muchas pantallas"],
+    "cuando_no": ["interfaces muy reactivas con mucho estado en el cliente", "lógica de negocio rica (los controladores engordan)"],
+    "complejidad": 1,
+    "escalabilidad": 2,
+    "tipos": ["web", "backend", "escritorio"],
+    "etiquetas": ["simple", "ui", "framework"],
+    "capas": [
+      { "nombre": "modelos", "carpetas": ["models", "modelos"], "que_va": "entidades, validaciones y acceso a datos" },
+      { "nombre": "vistas", "carpetas": ["views", "vistas", "templates"], "que_va": "plantillas y componentes visuales" },
+      { "nombre": "controladores", "carpetas": ["controllers", "controladores"], "que_va": "entrada: rutas, acciones y respuestas" }
+    ],
+    "prohibido": [
+      { "desde": "modelos", "hacia": ["vistas", "controladores"], "por": "el modelo no sabe cómo se muestra ni quién lo llama" },
+      { "desde": "vistas", "hacia": ["controladores"], "por": "la vista solo muestra lo que recibe" }
+    ],
+    "estructura": "app/\n  models/\n  views/\n  controllers/",
+    "evoluciona_a": ["capas", "monolito-modular"],
+    "combina_con": ["capas"],
+    "fuentes": ["Reenskaug, Thing-Model-View-Editor (1979)"]
+  },
+  {
+    "id": "mvvm",
+    "nombre": "Modelo-Vista-VistaModelo (MVVM)",
+    "alias": ["model-view-viewmodel", "mvi", "mvu", "elm architecture"],
+    "resumen": "La vista se enlaza a un ViewModel que expone estado y acciones; el modelo no sabe de la interfaz. MVI/MVU son la variante con flujo de estado único.",
+    "cuando_usar": ["apps móviles y de escritorio (Android, SwiftUI, Flutter, WPF, Compose)", "interfaces reactivas con estado que se prueba sin la UI"],
+    "cuando_no": ["herramientas sin interfaz", "pantallas triviales donde el ViewModel solo reenvía"],
+    "complejidad": 2,
+    "escalabilidad": 3,
+    "tipos": ["movil", "escritorio", "web"],
+    "etiquetas": ["ui", "reactivo"],
+    "capas": [
+      { "nombre": "modelo", "carpetas": ["model", "models", "modelo", "data", "repositories"], "que_va": "datos, repositorios y reglas" },
+      { "nombre": "viewmodel", "carpetas": ["viewmodel", "viewmodels", "vm", "state", "bloc", "providers"], "que_va": "estado de pantalla y acciones" },
+      { "nombre": "vista", "carpetas": ["view", "views", "vista", "screens", "pages", "widgets", "ui"], "que_va": "lo que se dibuja, sin lógica" }
+    ],
+    "prohibido": [
+      { "desde": "modelo", "hacia": ["viewmodel", "vista"], "por": "el modelo no conoce la interfaz" },
+      { "desde": "viewmodel", "hacia": ["vista"], "por": "el ViewModel no toca widgets: así se prueba sin UI" }
+    ],
+    "estructura": "lib/\n  model/\n  viewmodel/\n  view/",
+    "evoluciona_a": ["limpia", "feature-sliced"],
+    "combina_con": ["limpia"],
+    "fuentes": ["Gossman, Introduction to Model/View/ViewModel (2005)"]
+  },
+  {
+    "id": "hexagonal",
+    "nombre": "Hexagonal (puertos y adaptadores)",
+    "alias": ["ports and adapters", "puertos y adaptadores"],
+    "resumen": "El núcleo define puertos (interfaces) y no conoce la tecnología; los adaptadores conectan base de datos, web, colas o CLI a esos puertos.",
+    "cuando_usar": ["cuando la base de datos, la API o el proveedor pueden cambiar", "lógica que debe probarse sin infraestructura", "servicios con varias entradas (HTTP, CLI, colas)"],
+    "cuando_no": ["scripts y prototipos de un solo uso", "CRUD puro sin reglas (es ceremonia de más)"],
+    "complejidad": 3,
+    "escalabilidad": 4,
+    "tipos": ["backend", "cli", "escritorio", "biblioteca", "ia"],
+    "etiquetas": ["testeable", "intercambiable", "dominio"],
+    "capas": [
+      { "nombre": "nucleo", "carpetas": ["core", "nucleo", "domain", "dominio"], "que_va": "reglas de negocio y puertos (interfaces)" },
+      { "nombre": "adaptadores", "carpetas": ["adapters", "adaptadores", "infrastructure", "infraestructura"], "que_va": "implementaciones: base de datos, HTTP, colas, archivos" },
+      { "nombre": "arranque", "carpetas": ["bootstrap", "arranque", "main", "cmd"], "que_va": "composition root: conecta adaptadores a puertos" }
+    ],
+    "prohibido": [
+      { "desde": "nucleo", "hacia": ["adaptadores", "arranque"], "por": "el núcleo solo conoce sus puertos" },
+      { "desde": "adaptadores", "hacia": ["arranque"], "por": "los adaptadores no arman la aplicación" }
+    ],
+    "estructura": "src/\n  core/        # dominio + puertos\n  adapters/\n    in/        # http, cli\n    out/       # db, colas\n  bootstrap/",
+    "evoluciona_a": ["ddd", "microservicios"],
+    "combina_con": ["ddd", "cqrs", "eventos"],
+    "fuentes": ["Cockburn, Hexagonal Architecture (2005)"]
+  },
+  {
+    "id": "limpia",
+    "nombre": "Arquitectura limpia (Clean / Onion)",
+    "alias": ["clean architecture", "onion", "cebolla"],
+    "resumen": "Círculos concéntricos: entidades, casos de uso, adaptadores de interfaz y frameworks. Las dependencias solo apuntan hacia adentro.",
+    "cuando_usar": ["apps grandes y longevas (móvil, escritorio, backend)", "equipos que necesitan límites claros y pruebas por capa", "cuando el framework es un detalle que puede cambiar"],
+    "cuando_no": ["MVP o proyectos de pocas semanas", "equipos de una persona sin reglas complejas"],
+    "complejidad": 3,
+    "escalabilidad": 4,
+    "tipos": ["movil", "backend", "escritorio", "web"],
+    "etiquetas": ["testeable", "intercambiable", "dominio"],
+    "capas": [
+      { "nombre": "entidades", "carpetas": ["entities", "entidades", "domain", "dominio"], "que_va": "reglas de empresa, sin dependencias" },
+      { "nombre": "casos_de_uso", "carpetas": ["usecases", "use_cases", "casos_de_uso", "application", "aplicacion"], "que_va": "reglas de la aplicación y puertos" },
+      { "nombre": "adaptadores", "carpetas": ["adapters", "adaptadores", "interface_adapters", "presenters", "gateways", "data"], "que_va": "presentadores, controladores y repositorios" },
+      { "nombre": "frameworks", "carpetas": ["frameworks", "infrastructure", "infraestructura", "drivers", "ui"], "que_va": "web, base de datos, UI: los detalles" }
+    ],
+    "prohibido": [
+      { "desde": "entidades", "hacia": ["casos_de_uso", "adaptadores", "frameworks"], "por": "regla de dependencia: nada de afuera entra al centro" },
+      { "desde": "casos_de_uso", "hacia": ["adaptadores", "frameworks"], "por": "los casos de uso hablan con puertos" },
+      { "desde": "adaptadores", "hacia": ["frameworks"], "por": "los adaptadores traducen; los frameworks se inyectan" }
+    ],
+    "estructura": "src/\n  domain/\n  usecases/\n  adapters/\n  frameworks/",
+    "evoluciona_a": ["ddd", "monolito-modular"],
+    "combina_con": ["mvvm", "cqrs"],
+    "fuentes": ["Martin, Clean Architecture (2017)", "Palermo, The Onion Architecture (2008)"]
+  },
+  {
+    "id": "ddd",
+    "nombre": "Diseño guiado por el dominio (DDD por capas)",
+    "alias": ["domain-driven design", "domain driven", "ddd"],
+    "resumen": "Dominio puro (entidades, objetos de valor, agregados, puertos), aplicación (casos de uso), infraestructura (adaptadores) y presentación delgada. Lenguaje ubicuo con el negocio.",
+    "cuando_usar": ["dominios con reglas ricas que el negocio describe con su propio vocabulario", "proyectos largos donde el modelo es el activo principal", "cuando cada capa debe probarse sola"],
+    "cuando_no": ["CRUD sin reglas", "prototipos para validar una idea"],
+    "complejidad": 4,
+    "escalabilidad": 5,
+    "tipos": ["backend", "escritorio", "movil", "cli", "web", "ia"],
+    "etiquetas": ["dominio", "dominio-complejo", "testeable"],
+    "capas": [
+      { "nombre": "dominio", "carpetas": ["dominio", "domain"], "que_va": "entidades, objetos de valor, reglas puras y puertos" },
+      { "nombre": "aplicacion", "carpetas": ["aplicacion", "application", "casos_de_uso", "usecases", "use_cases"], "que_va": "casos de uso que orquestan el dominio" },
+      { "nombre": "infraestructura", "carpetas": ["infraestructura", "infrastructure", "adaptadores", "adapters"], "que_va": "base de datos, red, disco: implementan los puertos" },
+      { "nombre": "presentacion", "carpetas": ["presentacion", "presentation", "ui", "cli", "api"], "que_va": "entrada y salida delgadas" }
+    ],
+    "prohibido": [
+      { "desde": "dominio", "hacia": ["aplicacion", "infraestructura", "presentacion"], "por": "el dominio no depende de las otras capas" },
+      { "desde": "aplicacion", "hacia": ["infraestructura", "presentacion"], "por": "los casos de uso hablan con puertos, no con adaptadores ni con la UI" },
+      { "desde": "infraestructura", "hacia": ["presentacion"], "por": "los adaptadores no dependen de la UI" }
+    ],
+    "estructura": "crates/ (o src/)\n  dominio/\n  aplicacion/\n  infraestructura/\n  presentacion/   # cli, api, ui",
+    "evoluciona_a": ["monolito-modular", "microservicios"],
+    "combina_con": ["hexagonal", "cqrs", "eventos"],
+    "fuentes": ["Evans, Domain-Driven Design (2003)", "Vernon, Implementing Domain-Driven Design (2013)"]
+  },
+  {
+    "id": "vertical-slice",
+    "nombre": "Cortes verticales (Vertical Slice)",
+    "alias": ["vertical slice architecture", "por funcionalidad", "feature folders"],
+    "resumen": "Se organiza por funcionalidad, no por capa técnica: cada caso (crear pedido, pagar) trae su entrada, lógica y datos juntos.",
+    "cuando_usar": ["APIs con muchos casos independientes", "equipos que entregan funcionalidad por funcionalidad", "cuando cambiar algo hoy toca cinco carpetas"],
+    "cuando_no": ["reglas de negocio compartidas por casi todos los casos", "equipos sin disciplina para no duplicar"],
+    "complejidad": 2,
+    "escalabilidad": 4,
+    "tipos": ["backend", "web"],
+    "etiquetas": ["funcionalidad", "entrega-rapida"],
+    "capas": [
+      { "nombre": "funcionalidades", "carpetas": ["features", "funcionalidades", "slices"], "que_va": "un corte por caso: handler, validación, datos" },
+      { "nombre": "compartido", "carpetas": ["shared", "compartido", "common"], "que_va": "lo que de verdad usan varios cortes" }
+    ],
+    "prohibido": [
+      { "desde": "compartido", "hacia": ["funcionalidades"], "por": "lo compartido no conoce a ningún corte" }
+    ],
+    "estructura": "src/\n  features/\n    crear-pedido/\n    pagar-pedido/\n  shared/",
+    "evoluciona_a": ["monolito-modular", "cqrs"],
+    "combina_con": ["cqrs"],
+    "fuentes": ["Bogard, Vertical Slice Architecture (2018)"]
+  },
+  {
+    "id": "monolito-modular",
+    "nombre": "Monolito modular",
+    "alias": ["modular monolith", "modulith"],
+    "resumen": "Un solo despliegue dividido en módulos por contexto de negocio, con fronteras y APIs internas claras. Se puede partir en servicios después.",
+    "cuando_usar": ["productos que van a crecer pero aún no justifican microservicios", "equipos pequeños o medianos", "cuando quieres fronteras sin costo de red"],
+    "cuando_no": ["equipos grandes que necesitan desplegar por separado", "partes con necesidades de escala muy distintas"],
+    "complejidad": 3,
+    "escalabilidad": 4,
+    "tipos": ["backend", "web"],
+    "etiquetas": ["escalable", "dominio", "modular"],
+    "capas": [
+      { "nombre": "modulos", "carpetas": ["modules", "modulos", "contexts", "contextos"], "que_va": "un módulo por contexto, cada uno con su api/ pública y su interior" },
+      { "nombre": "compartido", "carpetas": ["shared", "compartido", "kernel"], "que_va": "núcleo compartido mínimo (tipos, utilidades)" },
+      { "nombre": "arranque", "carpetas": ["app", "bootstrap", "arranque"], "que_va": "une los módulos y los despliega juntos" }
+    ],
+    "prohibido": [
+      { "desde": "compartido", "hacia": ["modulos", "arranque"], "por": "el núcleo compartido no depende de ningún módulo" },
+      { "desde": "modulos", "hacia": ["arranque"], "por": "los módulos no conocen cómo se arma la app" }
+    ],
+    "estructura": "src/\n  modules/\n    pedidos/  { api/, interno/ }\n    pagos/    { api/, interno/ }\n  shared/\n  app/",
+    "evoluciona_a": ["microservicios"],
+    "combina_con": ["ddd", "hexagonal", "eventos"],
+    "fuentes": ["Brown, Modular Monoliths (2018)", "Spring Modulith"]
+  },
+  {
+    "id": "microservicios",
+    "nombre": "Microservicios",
+    "alias": ["microservices", "soa"],
+    "resumen": "Servicios pequeños desplegables por separado, cada uno con sus datos, que se comunican por red (HTTP, gRPC o eventos).",
+    "cuando_usar": ["varios equipos que deben desplegar sin coordinarse", "partes con escala o tecnología muy distinta", "organizaciones con DevOps maduro"],
+    "cuando_no": ["equipos de una o pocas personas", "productos que aún buscan su forma (las fronteras cambian)", "sin observabilidad ni automatización de despliegue"],
+    "complejidad": 5,
+    "escalabilidad": 5,
+    "tipos": ["backend"],
+    "etiquetas": ["escalable", "distribuido", "equipos-grandes"],
+    "capas": [
+      { "nombre": "servicios", "carpetas": ["services", "servicios"], "que_va": "un servicio por carpeta, cada uno con su arquitectura interna (hexagonal o DDD)" },
+      { "nombre": "contratos", "carpetas": ["contracts", "contratos", "proto", "schemas"], "que_va": "APIs y eventos versionados entre servicios" },
+      { "nombre": "plataforma", "carpetas": ["platform", "plataforma", "deploy", "infra"], "que_va": "despliegue, observabilidad, gateway" }
+    ],
+    "prohibido": [
+      { "desde": "contratos", "hacia": ["servicios", "plataforma"], "por": "los contratos no dependen de quien los implementa" }
+    ],
+    "estructura": "services/\n  pedidos/\n  pagos/\ncontracts/\nplatform/",
+    "evoluciona_a": [],
+    "combina_con": ["eventos", "cqrs", "hexagonal"],
+    "fuentes": ["Newman, Building Microservices (2.ª ed., 2021)", "Lewis y Fowler, Microservices (2014)"]
+  },
+  {
+    "id": "eventos",
+    "nombre": "Orientada a eventos (Event-Driven)",
+    "alias": ["event-driven", "eda", "pub/sub", "mensajeria"],
+    "resumen": "Las partes no se llaman: publican hechos («pedido creado») y otras reaccionan. Desacopla en el tiempo y en el espacio.",
+    "cuando_usar": ["integraciones entre sistemas o servicios", "procesos asíncronos, notificaciones, tiempo real", "cuando varias partes deben reaccionar al mismo hecho"],
+    "cuando_no": ["flujos que necesitan respuesta inmediata y consistente", "equipos sin herramientas para rastrear eventos (depurar se vuelve difícil)"],
+    "complejidad": 4,
+    "escalabilidad": 5,
+    "tipos": ["backend", "datos", "ia", "juego"],
+    "etiquetas": ["eventos", "asincrono", "escalable", "tiempo-real"],
+    "capas": [
+      { "nombre": "eventos", "carpetas": ["events", "eventos", "contracts", "contratos"], "que_va": "definición de eventos (los hechos)" },
+      { "nombre": "productores", "carpetas": ["producers", "productores", "publishers"], "que_va": "quien publica" },
+      { "nombre": "consumidores", "carpetas": ["consumers", "consumidores", "handlers", "subscribers"], "que_va": "quien reacciona" }
+    ],
+    "prohibido": [
+      { "desde": "eventos", "hacia": ["productores", "consumidores"], "por": "un evento no sabe quién lo emite ni quién lo escucha" },
+      { "desde": "productores", "hacia": ["consumidores"], "por": "quien publica no llama a quien reacciona" }
+    ],
+    "estructura": "src/\n  events/\n  producers/\n  consumers/",
+    "evoluciona_a": ["cqrs", "microservicios"],
+    "combina_con": ["microservicios", "cqrs", "actores"],
+    "fuentes": ["Hohpe y Woolf, Enterprise Integration Patterns (2003)"]
+  },
+  {
+    "id": "cqrs",
+    "nombre": "CQRS (+ Event Sourcing opcional)",
+    "alias": ["command query responsibility segregation", "event sourcing", "es"],
+    "resumen": "Separa escribir (comandos que cambian estado) de leer (consultas con modelos optimizados). Con Event Sourcing el estado se guarda como la lista de eventos.",
+    "cuando_usar": ["lecturas y escrituras con cargas o formas muy distintas", "auditoría completa o «viajar en el tiempo» por el estado", "dominios colaborativos con muchos cambios concurrentes"],
+    "cuando_no": ["CRUD simple", "equipos que no necesitan consistencia eventual"],
+    "complejidad": 4,
+    "escalabilidad": 5,
+    "tipos": ["backend"],
+    "etiquetas": ["escalable", "auditoria", "eventos", "dominio-complejo"],
+    "capas": [
+      { "nombre": "comandos", "carpetas": ["commands", "comandos", "write"], "que_va": "intenciones que cambian el estado y sus handlers" },
+      { "nombre": "consultas", "carpetas": ["queries", "consultas", "read", "projections", "proyecciones"], "que_va": "lecturas y proyecciones" },
+      { "nombre": "dominio", "carpetas": ["domain", "dominio", "aggregates", "agregados"], "que_va": "agregados y eventos" }
+    ],
+    "prohibido": [
+      { "desde": "dominio", "hacia": ["comandos", "consultas"], "por": "el dominio no conoce cómo se le habla" },
+      { "desde": "consultas", "hacia": ["comandos"], "por": "leer nunca cambia el estado" },
+      { "desde": "comandos", "hacia": ["consultas"], "por": "escribir no depende de los modelos de lectura" }
+    ],
+    "estructura": "src/\n  domain/\n  commands/\n  queries/",
+    "evoluciona_a": ["microservicios"],
+    "combina_con": ["ddd", "eventos", "vertical-slice"],
+    "fuentes": ["Young, CQRS Documents (2010)", "Fowler, Event Sourcing (2005)"]
+  },
+  {
+    "id": "microkernel",
+    "nombre": "Microkernel (núcleo + plugins)",
+    "alias": ["plugin architecture", "plug-in", "extensible", "plugins"],
+    "resumen": "Un núcleo mínimo y estable define puntos de extensión; las funciones se agregan como plugins que el núcleo carga.",
+    "cuando_usar": ["herramientas extensibles (editores, IDEs, CLIs, navegadores)", "productos donde terceros agregan funciones", "cuando cada cliente activa partes distintas"],
+    "cuando_no": ["aplicaciones cerradas sin terceros", "cuando los plugins necesitan hablar mucho entre ellos"],
+    "complejidad": 3,
+    "escalabilidad": 4,
+    "tipos": ["escritorio", "cli", "biblioteca", "web", "juego"],
+    "etiquetas": ["extensible", "plugins"],
+    "capas": [
+      { "nombre": "nucleo", "carpetas": ["core", "nucleo", "kernel"], "que_va": "ciclo de vida, registro y puntos de extensión" },
+      { "nombre": "api", "carpetas": ["api", "sdk", "extension-api"], "que_va": "lo que un plugin puede usar (estable y versionado)" },
+      { "nombre": "plugins", "carpetas": ["plugins", "extensions", "extensiones", "addons"], "que_va": "las funciones" }
+    ],
+    "prohibido": [
+      { "desde": "nucleo", "hacia": ["plugins"], "por": "el núcleo no conoce plugins concretos" },
+      { "desde": "api", "hacia": ["plugins"], "por": "la API no depende de quien la usa" }
+    ],
+    "estructura": "src/\n  core/\n  api/\nplugins/\n  plugin-a/\n  plugin-b/",
+    "evoluciona_a": ["microservicios"],
+    "combina_con": ["hexagonal", "eventos"],
+    "fuentes": ["Richards, Software Architecture Patterns (O'Reilly, 2015)"]
+  },
+  {
+    "id": "tuberias",
+    "nombre": "Tuberías y filtros (pipelines)",
+    "alias": ["pipes and filters", "pipeline", "etl", "data pipeline"],
+    "resumen": "Los datos pasan por una cadena de etapas independientes; cada filtro recibe, transforma y entrega.",
+    "cuando_usar": ["procesamiento de datos, ETL, compiladores", "pipelines de IA (ingesta, limpieza, embeddings, entrenamiento)", "procesamiento de imagen, audio o texto por etapas"],
+    "cuando_no": ["aplicaciones interactivas con mucho estado compartido", "flujos con muchas ramas y vueltas atrás"],
+    "complejidad": 2,
+    "escalabilidad": 4,
+    "tipos": ["datos", "ia", "cli", "biblioteca"],
+    "etiquetas": ["datos", "procesamiento", "composicion"],
+    "capas": [
+      { "nombre": "etapas", "carpetas": ["stages", "etapas", "filters", "filtros", "steps"], "que_va": "cada transformación, sin saber de las demás" },
+      { "nombre": "tuberias", "carpetas": ["pipelines", "tuberias", "flows"], "que_va": "el orden de las etapas" },
+      { "nombre": "modelos", "carpetas": ["schemas", "modelos", "types"], "que_va": "la forma de los datos entre etapas" }
+    ],
+    "prohibido": [
+      { "desde": "etapas", "hacia": ["tuberias"], "por": "una etapa no sabe en qué cadena está" },
+      { "desde": "modelos", "hacia": ["etapas", "tuberias"], "por": "los datos no dependen de quien los procesa" }
+    ],
+    "estructura": "src/\n  schemas/\n  stages/\n  pipelines/",
+    "evoluciona_a": ["eventos"],
+    "combina_con": ["eventos", "serverless"],
+    "fuentes": ["Buschmann et al., Pattern-Oriented Software Architecture vol. 1 (1996)"]
+  },
+  {
+    "id": "serverless",
+    "nombre": "Serverless (funciones)",
+    "alias": ["faas", "funciones", "lambda", "cloud functions"],
+    "resumen": "Funciones pequeñas que se ejecutan ante un evento o petición; la nube escala y cobra por uso.",
+    "cuando_usar": ["cargas irregulares o con picos", "tareas reactivas (subidas de archivos, webhooks, colas)", "equipos pequeños que no quieren administrar servidores"],
+    "cuando_no": ["procesos largos o con estado en memoria", "latencia muy baja garantizada", "cuando no quieres depender de un proveedor"],
+    "complejidad": 2,
+    "escalabilidad": 5,
+    "tipos": ["backend", "web", "datos"],
+    "etiquetas": ["escalable", "nube", "eventos", "costo-por-uso"],
+    "capas": [
+      { "nombre": "funciones", "carpetas": ["functions", "funciones", "handlers", "lambdas"], "que_va": "una función por disparador, delgada" },
+      { "nombre": "nucleo", "carpetas": ["core", "nucleo", "domain", "lib"], "que_va": "la lógica, sin saber de la nube" }
+    ],
+    "prohibido": [
+      { "desde": "nucleo", "hacia": ["funciones"], "por": "la lógica no depende del proveedor: así se prueba local y se puede mudar" }
+    ],
+    "estructura": "functions/\n  subir-archivo/\n  webhook-pago/\ncore/",
+    "evoluciona_a": ["microservicios"],
+    "combina_con": ["eventos", "tuberias", "hexagonal"],
+    "fuentes": ["Roberts, Serverless Architectures (martinfowler.com, 2018)"]
+  },
+  {
+    "id": "feature-sliced",
+    "nombre": "Feature-Sliced Design (frontend)",
+    "alias": ["fsd", "feature sliced", "frontend por capas"],
+    "resumen": "Frontend en capas por alcance: app, pages, widgets, features, entities y shared. Una capa solo importa de las de abajo.",
+    "cuando_usar": ["frontends React, Vue, Svelte o Angular que crecen", "varios equipos en la misma app web", "cuando los componentes se importan entre sí sin control"],
+    "cuando_no": ["landing pages o sitios estáticos", "apps de pocas pantallas"],
+    "complejidad": 3,
+    "escalabilidad": 4,
+    "tipos": ["web", "movil"],
+    "etiquetas": ["ui", "frontend", "modular"],
+    "capas": [
+      { "nombre": "app", "carpetas": ["app"], "que_va": "arranque, proveedores, rutas, estilos globales" },
+      { "nombre": "pages", "carpetas": ["pages"], "que_va": "pantallas completas" },
+      { "nombre": "widgets", "carpetas": ["widgets"], "que_va": "bloques grandes que combinan features" },
+      { "nombre": "features", "carpetas": ["features"], "que_va": "acciones de la persona (agregar al carrito)" },
+      { "nombre": "entities", "carpetas": ["entities"], "que_va": "conceptos del negocio (usuario, producto)" },
+      { "nombre": "shared", "carpetas": ["shared"], "que_va": "UI kit, utilidades, cliente HTTP" }
+    ],
+    "prohibido": [
+      { "desde": "shared", "hacia": ["entities", "features", "widgets", "pages", "app"], "por": "shared es la base: no conoce nada de arriba" },
+      { "desde": "entities", "hacia": ["features", "widgets", "pages", "app"], "por": "una capa solo importa de las de abajo" },
+      { "desde": "features", "hacia": ["widgets", "pages", "app"], "por": "una capa solo importa de las de abajo" },
+      { "desde": "widgets", "hacia": ["pages", "app"], "por": "una capa solo importa de las de abajo" },
+      { "desde": "pages", "hacia": ["app"], "por": "una capa solo importa de las de abajo" }
+    ],
+    "estructura": "src/\n  app/\n  pages/\n  widgets/\n  features/\n  entities/\n  shared/",
+    "evoluciona_a": ["microkernel"],
+    "combina_con": ["mvvm"],
+    "fuentes": ["feature-sliced.design"]
+  },
+  {
+    "id": "ecs",
+    "nombre": "Entidad-Componente-Sistema (ECS)",
+    "alias": ["entity component system", "data-oriented"],
+    "resumen": "Las entidades son solo identificadores, los componentes son datos puros y los sistemas recorren componentes para aplicar la lógica. Composición sobre herencia y gran rendimiento.",
+    "cuando_usar": ["videojuegos y simulaciones con miles de objetos", "motores (Bevy, Unity DOTS, Flecs)", "cuando la herencia de clases se vuelve un árbol imposible"],
+    "cuando_no": ["aplicaciones de negocio y CRUD", "juegos pequeños donde los nodos del motor bastan"],
+    "complejidad": 3,
+    "escalabilidad": 5,
+    "tipos": ["juego"],
+    "etiquetas": ["rendimiento", "simulacion", "composicion"],
+    "capas": [
+      { "nombre": "componentes", "carpetas": ["components", "componentes"], "que_va": "datos puros, sin lógica" },
+      { "nombre": "sistemas", "carpetas": ["systems", "sistemas"], "que_va": "lógica que recorre componentes" },
+      { "nombre": "recursos", "carpetas": ["resources", "recursos", "assets"], "que_va": "estado global y archivos" }
+    ],
+    "prohibido": [
+      { "desde": "componentes", "hacia": ["sistemas"], "por": "los datos no tienen lógica: la lógica vive en los sistemas" }
+    ],
+    "estructura": "src/\n  components/\n  systems/\n  resources/\n  main",
+    "evoluciona_a": [],
+    "combina_con": ["eventos"],
+    "fuentes": ["Martin, Entity Systems are the future of MMOG development (2007)", "Bevy ECS"]
+  },
+  {
+    "id": "actores",
+    "nombre": "Modelo de actores",
+    "alias": ["actor model", "actors", "akka", "erlang otp"],
+    "resumen": "Actores independientes con estado privado que solo se comunican por mensajes; concurrencia sin bloqueos compartidos y tolerancia a fallos por supervisión.",
+    "cuando_usar": ["sistemas muy concurrentes (chat, juegos en línea, IoT, telecom)", "agentes de IA que colaboran", "cuando la tolerancia a fallos importa (dejar que falle y reiniciar)"],
+    "cuando_no": ["flujos secuenciales simples", "cuando todo necesita una transacción consistente"],
+    "complejidad": 4,
+    "escalabilidad": 5,
+    "tipos": ["backend", "juego", "ia", "embebido"],
+    "etiquetas": ["concurrencia", "distribuido", "tiempo-real", "tolerancia-a-fallos"],
+    "capas": [
+      { "nombre": "mensajes", "carpetas": ["messages", "mensajes", "protocol"], "que_va": "lo que los actores se dicen" },
+      { "nombre": "actores", "carpetas": ["actors", "actores"], "que_va": "cada actor con su estado privado" },
+      { "nombre": "supervision", "carpetas": ["supervisors", "supervision", "system"], "que_va": "quién crea y reinicia a quién" }
+    ],
+    "prohibido": [
+      { "desde": "mensajes", "hacia": ["actores", "supervision"], "por": "un mensaje es un dato: no conoce a quien lo recibe" },
+      { "desde": "actores", "hacia": ["supervision"], "por": "un actor no gestiona su propio ciclo de vida" }
+    ],
+    "estructura": "src/\n  messages/\n  actors/\n  supervisors/",
+    "evoluciona_a": ["microservicios"],
+    "combina_con": ["eventos"],
+    "fuentes": ["Hewitt, A Universal Modular ACTOR Formalism (1973)", "Armstrong, Programming Erlang (2007)"]
+  }
+]

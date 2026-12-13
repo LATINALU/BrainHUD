@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud"
-version = "0.7.1"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "brainhud-aplicacion",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-aplicacion"
-version = "0.7.1"
+version = "0.7.5"
 dependencies = [
  "brainhud-dominio",
  "serde",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-dominio"
-version = "0.7.1"
+version = "0.7.5"
 dependencies = [
  "regex",
  "serde",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "brainhud-infraestructura"
-version = "0.7.1"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "brainhud-aplicacion",
@@ -149,6 +149,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

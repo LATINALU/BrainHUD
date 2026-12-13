@@ -7,10 +7,13 @@ pub mod disco;
 pub mod ecc;
 pub mod extractores;
 pub mod fuente;
+pub mod tipografia;
 pub mod git;
+pub mod patrones;
 pub mod permiso;
 pub mod rachas;
 pub mod remoto;
+pub mod respaldo;
 pub mod sqlite;
 
 use brainhud_dominio::puertos::Reloj;

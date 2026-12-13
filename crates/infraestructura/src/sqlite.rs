@@ -147,12 +147,34 @@ fn err(e: rusqlite::Error) -> ErrorDominio {
     ErrorDominio::Almacen(e.to_string())
 }
 
+fn version_esquema(con: &Connection) -> i64 {
+    con.query_row("SELECT valor FROM meta WHERE clave='esquema'", [], |r| r.get::<_, String>(0))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Antes de rearmar una base de esquema viejo, respalda lo irremplazable de su carpeta de datos.
+/// Si el respaldo falla se avisa y se sigue: migrar solo rehace el índice, lo aprendido queda.
+fn respaldar_antes_de_migrar(base: &Path) {
+    let Some(datos) = base.parent() else { return };
+    let ahora = <crate::RelojSistema as brainhud_dominio::puertos::Reloj>::ahora(&crate::RelojSistema);
+    let raiz = crate::respaldo::carpeta_por_defecto(datos);
+    if let Err(e) = crate::respaldo::crear(datos, &raiz, brainhud_dominio::respaldo::Motivo::AntesDeMigrar, false, ahora) {
+        eprintln!("brainhud: no pude respaldar antes de migrar el esquema ({e}); sigo, lo aprendido no se toca");
+    }
+}
+
 impl AlmacenSqlite {
     pub fn abrir(ruta: &Path) -> Resultado<Self> {
         if let Some(p) = ruta.parent() {
             std::fs::create_dir_all(p).map_err(|e| ErrorDominio::Almacen(e.to_string()))?;
         }
         let con = Connection::open(ruta).map_err(err)?;
+        let version = version_esquema(&con);
+        if version != 0 && version < VERSION_ESQUEMA {
+            respaldar_antes_de_migrar(ruta);
+        }
         Self::preparar(con)
     }
 
@@ -164,11 +186,7 @@ impl AlmacenSqlite {
         con.busy_timeout(std::time::Duration::from_secs(8)).map_err(err)?;
         con.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
             .map_err(err)?;
-        let version: i64 = con
-            .query_row("SELECT valor FROM meta WHERE clave='esquema'", [], |r| r.get::<_, String>(0))
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
+        let version = version_esquema(&con);
         // Una base de un BrainHUD MÁS NUEVO no se toca: un binario viejo (un hook o un MCP que quedó
         // corriendo de antes de actualizar) la usa tal cual en vez de rearmarla y borrar el índice.
         if version > VERSION_ESQUEMA {
@@ -994,9 +1012,9 @@ mod pruebas_esquema {
     use super::*;
 
     #[test]
-    fn al_subir_de_esquema_se_olvida_el_ultimo_indexado() {
-        let tmp = std::env::temp_dir().join(format!("brainhud-subir-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&tmp);
+    fn al_subir_de_esquema_se_olvida_el_ultimo_indexado_y_antes_se_respalda() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join("brainhud.db");
         {
             let a = AlmacenSqlite::abrir(&tmp).unwrap();
             a.poner_meta("indexado", "123").unwrap();
@@ -1007,7 +1025,13 @@ mod pruebas_esquema {
         assert_eq!(a.meta("indexado"), None, "el índice se rearma: hay que volver a indexar ya");
         assert_eq!(a.meta("esquema").as_deref(), Some(VERSION_ESQUEMA.to_string().as_str()));
         drop(a);
-        let _ = std::fs::remove_file(&tmp);
+        let hechos = crate::respaldo::listar(&crate::respaldo::carpeta_por_defecto(dir.path()));
+        assert_eq!(hechos.len(), 1, "un respaldo antes de migrar");
+        assert_eq!(hechos[0].manifiesto.motivo, brainhud_dominio::respaldo::Motivo::AntesDeMigrar);
+        assert_eq!(hechos[0].manifiesto.esquema, VERSION_ESQUEMA - 1);
+        // Abrir otra vez ya no respalda (el esquema está al día).
+        drop(AlmacenSqlite::abrir(&tmp).unwrap());
+        assert_eq!(crate::respaldo::listar(&crate::respaldo::carpeta_por_defecto(dir.path())).len(), 1);
     }
 
     #[test]

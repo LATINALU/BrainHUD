@@ -114,9 +114,11 @@ impl Config {
                     eprintln!("brainhud: config.json inválido ({e}); uso los valores de fábrica");
                     Self::default()
                 });
-                // Instalaciones de antes del permiso: quien ya escribió su config eligió qué leer.
-                let tiene = serde_json::from_str::<serde_json::Value>(t).ok().is_some_and(|v| v.get("permiso").is_some());
-                if !tiene && c.permiso.is_none() {
+                // Instalaciones de antes del permiso: quien ya escribió en su config qué carpetas leer, lo eligió.
+                // Sin `raices_proyectos` escritas, las de fábrica no cuentan como elegidas.
+                let json = serde_json::from_str::<serde_json::Value>(t).ok();
+                let tiene = |clave: &str| json.as_ref().is_some_and(|v| v.get(clave).is_some());
+                if !tiene("permiso") && tiene("raices_proyectos") && c.permiso.is_none() {
                     c.permiso = Some(crate::permiso::Permiso::todo());
                 }
                 c
@@ -131,8 +133,9 @@ impl Config {
     }
 
     pub fn guardar(&self, datos: &Path) -> std::io::Result<()> {
-        fs::create_dir_all(datos)?;
-        fs::write(datos.join("config.json"), serde_json::to_string_pretty(self).unwrap_or_default())
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        crate::disco::escribir_atomico(&datos.join("config.json"), json.as_bytes())
     }
 }
 
@@ -225,4 +228,52 @@ pub fn normalizar(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     let s = s.strip_prefix("//?/").unwrap_or(&s).to_string();
     s.trim_end_matches('/').to_string()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn guarda_y_carga_config_sin_temporales() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Config {
+            raices_proyectos: vec!["/codigo".into()],
+            permiso: Some(crate::permiso::Permiso { concedido: true, cuando: 42, memorias: vec!["claude".into()] }),
+            ..Config::default()
+        };
+        c.guardar(tmp.path()).unwrap();
+
+        let cargada = Config::cargar(tmp.path());
+        assert_eq!(cargada.raices_proyectos, vec!["/codigo"]);
+        assert_eq!(cargada.permiso, c.permiso);
+
+        let sobras: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name() != "config.json")
+            .collect();
+        assert!(sobras.is_empty(), "{sobras:?}");
+    }
+
+    #[test]
+    fn config_vieja_sin_carpetas_no_concede_permiso_sobre_las_de_fabrica() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("config.json"), r#"{ "max_kb_archivo": 100 }"#).unwrap();
+
+        let c = Config::cargar(tmp.path());
+
+        assert!(!c.permiso().concedido, "sin carpetas elegidas no hay permiso heredado");
+    }
+
+    #[test]
+    fn config_vieja_con_carpetas_elegidas_conserva_su_permiso() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("config.json"), r#"{ "raices_proyectos": ["/codigo"] }"#).unwrap();
+
+        let c = Config::cargar(tmp.path());
+
+        assert!(c.permiso().concedido);
+        assert_eq!(c.raices_proyectos, vec!["/codigo"]);
+    }
 }

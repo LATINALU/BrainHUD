@@ -23,7 +23,8 @@ const INSTRUCCIONES: &str = "BrainHUD es la memoria universal del usuario para c
 decisiones (de todos sus agentes), las instrucciones de cada proyecto y el CÓDIGO de sus proyectos. Al empezar una tarea \
 sobre un proyecto o tema, consulta `sobre`; antes de escribir una función o sistema nuevo, busca con `buscar_codigo` si ya \
 existe y reutilízalo (`ver_codigo`); para orientarte en un proyecto, `mapa_repo`; antes de cambiar una firma, `impacto`; \
-tras un cambio, `pruebas`. Al cerrar una decisión, una preferencia del usuario («no hagas X») o algo reutilizable, guárdalo \
+tras un cambio, `pruebas`; al CREAR un proyecto nuevo, elige su arquitectura con `arquitecturas` (recomendar, \
+luego aplicar) en vez de improvisar carpetas. Al cerrar una decisión, una preferencia del usuario («no hagas X») o algo reutilizable, guárdalo \
 con `recordar` (tipo `feedback` para reglas): así lo sabrán los demás agentes. Si lo anotado por el usuario choca con lo que \
 dice una skill o una costumbre tuya, manda lo anotado. Si `permiso` dice que no se concedió, pregúntale al usuario si quiere \
 crear su cerebro mostrándole las carpetas y memorias candidatas; llama a `conceder_permiso` SOLO con lo que él acepte en \
@@ -97,6 +98,22 @@ pub(crate) fn herramientas() -> Value {
                 "proyecto": {"type": "string"},
                 "proponer": {"type": "boolean"}
             }, "required": ["proyecto"]}
+        },
+        {
+            "name": "arquitecturas",
+            "description": "Catálogo de las arquitecturas de software más usadas (capas, MVC, MVVM, hexagonal, limpia, DDD, vertical slice, monolito modular, microservicios, eventos, CQRS, microkernel, pipelines, serverless, feature-sliced, ECS, actores, y las que registró el usuario). Úsalo al crear un proyecto: `recomendar` con su perfil, `ver` la guía de una, `aplicar` para crear sus capas, las reglas del guardián y ARQUITECTURA.md (no pisa nada). Sin `accion`, lista.",
+            "inputSchema": {"type": "object", "properties": {
+                "accion": {"type": "string", "enum": ["listar", "ver", "recomendar", "aplicar"]},
+                "arquitectura": {"type": "string", "description": "Id, nombre o alias (para ver y aplicar)."},
+                "tipo": {"type": "string", "enum": ["backend", "web", "movil", "escritorio", "juego", "cli", "biblioteca", "datos", "ia", "embebido"]},
+                "equipo": {"type": "integer", "description": "Personas que lo mantendrán."},
+                "crecimiento": {"type": "integer", "description": "1 prototipo … 5 escala masiva."},
+                "dominio_complejo": {"type": "boolean"},
+                "eventos": {"type": "boolean"},
+                "extensible": {"type": "boolean"},
+                "carpeta": {"type": "string", "description": "Carpeta del proyecto (para aplicar)."},
+                "base": {"type": "string", "description": "Dónde van las capas (por defecto src)."}
+            }}
         },
         {
             "name": "pruebas",
@@ -281,6 +298,7 @@ pub(crate) fn llamar(app: &App, nombre: &str, a: &Value) -> Result<String, Strin
             let proponer = a.get("proponer").and_then(|v| v.as_bool()).unwrap_or(false);
             crate::consultas_grafo::arquitectura(app, &p, proponer).map_err(|x| x.to_string())
         }
+        "arquitecturas" => crate::patrones::mcp(&app.datos, a).map_err(|x| x.to_string()),
         "pruebas" => {
             let p = s("proyecto").ok_or("falta `proyecto`")?;
             let archivos: Vec<String> = a

@@ -2,9 +2,12 @@
 //!
 //! - Plugins: `~/.claude/plugins/installed_plugins.json` (dónde quedó cada uno) y `enabledPlugins` de
 //!   `~/.claude/settings.json` (si está apagado). Leer dos JSON: nada de lanzar procesos.
-//! - Python: un solo proceso que dice versión y qué módulos importa; se guarda 24 h en
-//!   `<datos>/dependencias.json` para que el inicio de sesión no lo pague cada vez.
+//! - Python: un solo proceso que dice versión y qué módulos importa.
+//! - Programas (`git`, `node`): `<programa> --version`, un proceso cada uno.
+//! - Python y los programas se guardan 24 h en `<datos>/dependencias.json` para que el inicio de
+//!   sesión no lo pague cada vez.
 //! - Paquetes npm: si existe `node_modules/<paquete>` dentro de la carpeta del plugin.
+//! - Fuentes: nombres de archivo en las carpetas de fuentes ([`crate::tipografia`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +43,25 @@ struct Sondeo {
     preguntados: Vec<String>,
     /// Los que se pudieron importar.
     modulos: Vec<String>,
+    /// Programa → versión, `None` si no está (la caché solo vale para los que aparecen).
+    #[serde(default)]
+    programas: std::collections::BTreeMap<String, Option<(u32, u32)>>,
+}
+
+/// Los dos primeros números de un texto de versión: `v22.3.0` → (22, 3); `git version 2.56.1` → (2, 56).
+fn version_en(texto: &str) -> Option<(u32, u32)> {
+    let inicio = texto.find(|c: char| c.is_ascii_digit())?;
+    let mut partes = texto[inicio..].split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty());
+    Some((partes.next()?.parse().ok()?, partes.next()?.parse().ok()?))
+}
+
+/// `<programa> --version` (`git` y `node` son ejecutables de verdad también en Windows, no `.cmd`).
+fn version_de(programa: &str) -> Option<(u32, u32)> {
+    let s = oculto(Command::new(programa).arg("--version")).output().ok()?;
+    if !s.status.success() {
+        return None;
+    }
+    version_en(&String::from_utf8_lossy(&s.stdout))
 }
 
 pub struct InspectorDisco {
@@ -105,17 +127,23 @@ impl InspectorDisco {
         Sondeo::default()
     }
 
-    fn python(&self, modulos: &[&str]) -> Sondeo {
+    /// Python (si `con_python`) y los programas, de la caché si es de hoy y preguntó por lo mismo.
+    fn sondeo(&self, con_python: bool, modulos: &[&str], programas: &[&str]) -> Sondeo {
         if !self.fresco {
             let guardado: Option<Sondeo> = fs::read(&self.cache).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            let vale = |g: &Sondeo| self.ahora - g.cuando < VIDA_SONDEO && modulos.iter().all(|m| g.preguntados.iter().any(|x| x == m));
+            let vale = |g: &Sondeo| {
+                self.ahora - g.cuando < VIDA_SONDEO
+                    && modulos.iter().all(|m| g.preguntados.iter().any(|x| x == m))
+                    && programas.iter().all(|p| g.programas.contains_key(*p))
+            };
             if let Some(g) = guardado.filter(vale) {
                 return g;
             }
         }
-        let mut s = Self::sondear_python(modulos);
+        let mut s = if con_python { Self::sondear_python(modulos) } else { Sondeo::default() };
         s.cuando = self.ahora;
         s.preguntados = modulos.iter().map(|m| m.to_string()).collect();
+        s.programas = programas.iter().map(|p| (p.to_string(), version_de(p))).collect();
         if let Ok(json) = serde_json::to_vec(&s) {
             let _ = crate::disco::escribir_atomico(&self.cache, &json);
         }
@@ -126,26 +154,42 @@ impl InspectorDisco {
 impl InspectorDependencias for InspectorDisco {
     fn observar(&self, deps: &[Dependencia]) -> Observacion {
         let mut obs = Observacion { plugins: self.plugins(), ..Default::default() };
-        // Solo se pregunta por lo que pide un plugin que ya está (sin plugin, falta el plugin y basta).
+        // Python y los programas se miran aunque falte el plugin: hacen falta para instalarlo.
+        let mut con_python = false;
         let mut modulos: Vec<&str> = Vec::new();
+        let mut programas: Vec<&str> = Vec::new();
         for d in deps {
-            let Some(p) = obs.plugins.get(d.plugin) else { continue };
             for r in d.requisitos {
                 match *r {
-                    Requisito::Python { modulos: m, .. } => modulos.extend(m),
+                    Requisito::Programa(p) => {
+                        if !programas.contains(&p.id) {
+                            programas.push(p.id);
+                        }
+                    }
+                    Requisito::Python { modulos: m, .. } => {
+                        con_python = true;
+                        modulos.extend(m);
+                    }
                     Requisito::PaquetesNode { muestra } => {
+                        let Some(p) = d.plugin.and_then(|pl| obs.plugins.get(pl.id)) else { continue };
                         let ruta = ruta_paquete(&p.ruta, muestra);
                         if Path::new(&ruta).is_dir() {
                             obs.paquetes_node.insert(ruta);
                         }
                     }
+                    Requisito::Fuente(f) => {
+                        if crate::tipografia::instalada(&f) {
+                            obs.fuentes.insert(f.id.to_string());
+                        }
+                    }
                 }
             }
         }
-        if !modulos.is_empty() {
-            let s = self.python(&modulos);
+        if con_python || !programas.is_empty() {
+            let s = self.sondeo(con_python, &modulos, &programas);
             obs.python = s.python;
             obs.modulos_python = s.modulos.into_iter().collect();
+            obs.programas = s.programas.into_iter().filter_map(|(p, v)| Some((p, v?))).collect();
         }
         obs
     }
@@ -156,8 +200,10 @@ pub struct EjecutorSistema;
 
 impl EjecutorPasos for EjecutorSistema {
     fn ejecutar(&self, paso: &Paso) -> Resultado<String> {
-        let Paso::Comando { programa, argumentos, carpeta } = paso else {
-            return Err(ErrorDominio::Invalido(paso.como_texto()));
+        let (programa, argumentos, carpeta) = match paso {
+            Paso::Comando { programa, argumentos, carpeta } => (programa, argumentos, carpeta),
+            Paso::Fuente(f) => return crate::tipografia::instalar(f),
+            Paso::Manual(_) => return Err(ErrorDominio::Invalido(paso.como_texto())),
         };
         let mut c = if cfg!(windows) && matches!(*programa, "claude" | "npm") {
             let mut c = Command::new("cmd");
@@ -204,7 +250,33 @@ mod pruebas {
         assert!(o.plugins["ecc@ecc"].habilitado);
         assert!(!o.plugins["otro@x"].habilitado);
         assert_eq!(o.paquetes_node.len(), 1, "{o:?}");
-        assert_eq!(o.python, None, "sin plugin que pida Python no se lanza ningún proceso");
+        assert_eq!(o.python, None, "sin dependencia que pida Python no se lanza Python");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lee_la_version_de_cualquier_formato() {
+        assert_eq!(version_en("v22.3.0\n"), Some((22, 3)));
+        assert_eq!(version_en("git version 2.56.1.windows.2"), Some((2, 56)));
+        assert_eq!(version_en("node"), None);
+        assert_eq!(version_en("v22"), None);
+    }
+
+    #[test]
+    fn la_cache_guarda_los_programas_y_se_reusa() {
+        let d = std::env::temp_dir().join(format!("brainhud-deps-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let guardado = Sondeo {
+            cuando: 1_000,
+            programas: [("git".to_string(), Some((2, 50))), ("node".to_string(), None)].into_iter().collect(),
+            ..Default::default()
+        };
+        fs::write(d.join("dependencias.json"), serde_json::to_vec(&guardado).unwrap()).unwrap();
+        let i = InspectorDisco::new(&d, 1_000 + 60, false).con_claude(d.join("sin-claude"));
+        let o = i.observar(&DEPENDENCIAS[..1]);
+        assert_eq!(o.programas.get("git"), Some(&(2, 50)), "viene de la caché, sin lanzar git");
+        assert_eq!(o.programas.get("node"), None, "node no estaba");
         let _ = fs::remove_dir_all(&d);
     }
 }

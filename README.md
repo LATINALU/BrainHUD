@@ -22,6 +22,47 @@ aprende (`recordar`) lo saben todos los demás.
 *La segunda captura usa un cerebro de demostración armado con 20 repositorios públicos de herramientas para agentes y
 sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
+## Novedades de la 0.7.5
+
+- **Conexión con Muse y con cualquier agente en otra máquina.** `brainhud serve` publica tu cerebro por MCP sobre HTTP
+  para un agente que vive en otra computadora o VM, como Muse, por tu red privada (Tailscale). Solo comparte los
+  proyectos que elijas, en solo lectura, con claves revocables al instante y los secretos tapados. Lo que el agente
+  remoto quiere `recordar` llega a tu bandeja para que lo apruebes. Paso a paso en [docs/REMOTO.md](docs/REMOTO.md) y
+  en [Acceso remoto](#acceso-remoto-un-agente-en-otra-máquina).
+- **La consola de Claude Code, con los colores de BrainHUD.** El plugin trae su propia barra de estado, dibujada en la
+  terminal y **sin gastar un solo token**:
+  - **Proyecto y rama de git.**
+  - **Mente:** cuánto contexto queda. Cuando se llena, te sugiere un `/compact`.
+  - **Límites:** de 5 horas y semanal.
+  - **Caché del prompt:** caliente, con los minutos que le quedan, o fría.
+  - **Costo estimado y agentes trabajando.**
+  - **Qué se está haciendo ahora mismo.**
+  - **Las neuronas:** cada acción enciende una con el color de su tipo:
+    - memoria, magenta;
+    - leer, cian;
+    - editar, verde;
+    - shell, amarillo;
+    - agentes, azul;
+    - fallos, rojo.
+  - **El indicador de trabajo** lleva el cerebro 🧠 y dice si está pensando, escribiendo o trabajando.
+  - **`/cerebro`** resume la sesión: acciones, consultas a la memoria, recuerdos guardados y archivos editados.
+  - **Estilo powerline** de tramos de color en terminales modernas con Nerd Font; estilo simple en la consola clásica.
+    `BRAINHUD_CONSOLA=powerline|simple` lo fuerza.
+- **Nerd Font incluida.** JetBrains Mono Nerd Font (licencia OFL) viene dentro del binario. Si falta, BrainHUD la
+  instala para tu usuario, sin administrador ni internet, y en Windows queda lista sin reiniciar.
+- **Catálogo de arquitecturas.** Trae las 17 arquitecturas más usadas y te recomienda la adecuada para tu proyecto.
+  `aplicar` crea las capas, las reglas del guardián y `ARQUITECTURA.md` sin pisar nunca un archivo que ya exista. Ver
+  [Catálogo de arquitecturas](#catálogo-de-arquitecturas).
+- **Respaldos de tu cerebro.** `brainhud respaldo crear | lista | verificar | restaurar | podar` respalda la memoria, la
+  config y lo aprendido. Cada archivo lleva su huella SHA-256 y restaurar ensaya antes de tocar nada. El respaldo es
+  automático una vez al día: se guardan 7 diarios y 4 semanales, y los manuales no se borran nunca.
+- **Dependencias a la vista.** Al iniciar, revisa también Git, Node.js y Python, y lo que falta te lo muestra en
+  pantalla, no solo al agente.
+- **Sin revisiones caras a escondidas.** La regla del núcleo pide al agente que no lance revisores de código por su
+  cuenta. Verifica él mismo y te pregunta una vez, antes del commit, si quieres una revisión experta.
+- **Más estable.** Más pila para los hilos de indexado, lo que evita caídas de `serve` en repositorios grandes.
+  Permisos correctos con configs viejas y escritura atómica de la configuración.
+
 ## Novedades de la 0.7.1
 
 - **Acceso remoto (`brainhud serve`).** El MCP de siempre, ahora por HTTP para un agente en otra máquina: índice
@@ -88,10 +129,6 @@ automático), al editar un archivo (quién lo usa, qué pruebas correr, guardiá
 `~/.codex/hooks.json` (confíalos con `/hooks`), `hooks` en `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`,
 `~/.cursor/hooks.json`, `hooks` en la `config.json` de Devin y `~/.copilot/hooks/brainhud.json`. Cursor y Copilot no
 dejan agregar contexto al pedido desde un hook: ahí solo se anota la actividad y el contexto va por MCP.
-
-Claude Code es el único que hoy recibe además el contexto automático por hooks (al iniciar sesión, en cada pedido y al
-editar). Los demás usan las herramientas MCP y las instrucciones; Codex, Gemini, Antigravity, Cursor, Devin y Copilot ya
-tienen hooks propios y son el siguiente paso.
 
 ### La memoria universal
 
@@ -211,6 +248,7 @@ memoria y una lista «Qué falta»). El HUD (`/brainhud:hud`) también lo explic
 | Quién se entera si cambio algo | herramienta MCP `impacto`, `brainhud impacto <símbolo>` |
 | Cuánto cuesta y cuánto aporta | `brainhud metricas`, panel **Rendimiento** del HUD (con el gasto en US$ si ECC lo mide) |
 | Guardián de arquitectura | herramienta MCP `arquitectura`, `brainhud arquitectura <proyecto> [--proponer]`; al editar avisa solo si la edición rompe una regla |
+| Catálogo de arquitecturas | herramienta MCP `arquitecturas`, `brainhud arquitecturas` (ver, recomendar, aplicar, registrar): 17 de fábrica más las tuyas |
 | Qué pruebas correr tras un cambio | herramienta MCP `pruebas`, `brainhud pruebas <proyecto> [archivos]` (sin archivos: lo que git tiene sin commit) |
 | Anotar algo reutilizable | `/brainhud:recordar …` |
 | Revisar la memoria | `/brainhud:salud` |
@@ -259,6 +297,9 @@ brainhud impacto <símbolo> [--proyecto X]
 brainhud pruebas <proyecto> [archivos…]
 brainhud estado · brainhud config [--iniciar]
 brainhud hud [--fondo] [--sin-navegador] [--puerto N] [--quedarse]
+brainhud arquitecturas [ver|recomendar|aplicar|registrar]
+brainhud respaldo crear [--con-indice] [--a <carpeta>] · lista · verificar · restaurar <nombre> · podar
+brainhud dependencias [--instalar]
 ```
 
 ### El HUD
@@ -406,6 +447,30 @@ Se guarda 30 días en la misma base (tabla `aportes`). Con [ECC](https://github.
 el **gasto** que mide su `cost-tracker` (`~/.claude/metrics/costs.jsonl`): dólares, sesiones, modelo y cuánto de la
 entrada salió de la caché (lo que BrainHUD inyecta no debería bajarla).
 
+## Catálogo de arquitecturas
+
+Para proyectos nuevos, BrainHUD trae las 17 arquitecturas más usadas, cada una con cuándo usarla y cuándo no,
+sus capas y reglas de dependencia, su estructura de carpetas, su complejidad y escalabilidad (1-5) y hacia
+dónde suele crecer:
+
+capas (N-tier) · MVC · MVVM/MVI · hexagonal · limpia (clean/onion) · DDD · vertical slice · monolito modular ·
+microservicios · orientada a eventos · CQRS/event sourcing · microkernel (plugins) · tuberías y filtros ·
+serverless · feature-sliced (frontend) · ECS (juegos) · actores.
+
+```text
+brainhud arquitecturas                                   # el catálogo
+brainhud arquitecturas ver hexagonal                     # la guía (también por nombre o alias: "ports and adapters")
+brainhud arquitecturas recomendar --tipo backend --equipo 3 --crecimiento 4 --dominio-complejo
+brainhud arquitecturas aplicar limpia ./mi-proyecto      # capas + reglas del guardián + ARQUITECTURA.md
+brainhud arquitecturas registrar mi-arquitectura.json    # una propia (mismo formato que las de fábrica)
+```
+
+La recomendación premia lo simple mientras alcance: a un prototipo de una persona no le propone
+microservicios. `aplicar` nunca pisa nada: lo que ya existe se respeta y se informa. Las reglas quedan en
+`.brainhud/arquitectura.json` con el id de la arquitectura, así el guardián las hace cumplir desde el primer
+archivo. Las propias viven en `~/.brainhud/arquitecturas/*.json`; una con el id de una de fábrica la reemplaza.
+Los agentes la usan con la herramienta MCP `arquitecturas` al crear un proyecto.
+
 ## Guardián de arquitectura
 
 Reglas de dependencia entre capas, en `<proyecto>/.brainhud/arquitectura.json`
@@ -440,19 +505,23 @@ MIT. Autor: TheosKEK.
 ## Dependencias
 
 BrainHUD es un proyecto propio en Rust: el binario corre solo. Para funcionar **al 100 %** se apoya en dos plugins de
-Claude Code, y al iniciar cada sesión revisa si están: si falta alguno, le pide al agente que te ofrezca instalarlo.
+Claude Code, y al iniciar cada sesión revisa si están: si falta algo, **te lo muestra en pantalla** y le pide al agente
+que te ofrezca instalarlo.
 
 | Dependencia | Para qué | Plugin | Requisitos que también se revisan |
 |---|---|---|---|
-| [ECC (Everything Claude Code)](https://github.com/affaan-m/ECC) | skills y agentes de calidad, hooks de seguridad, costo real por sesión e instintos aprendidos | `ecc@ecc` | sus paquetes npm (Claude Code no los instala por los `overrides` de su `package.json`) |
-| [CLI-Anything](https://github.com/HKUDS/CLI-Anything) | convertir programas con interfaz gráfica en CLIs que los agentes pueden usar | `cli-anything@cli-anything` | Python 3.10+ con `click`, `pytest`, `prompt_toolkit` |
+| [ECC (Everything Claude Code)](https://github.com/affaan-m/ECC) | skills y agentes de calidad, hooks de seguridad, costo real por sesión e instintos aprendidos | `ecc@ecc` | Git 2+, Node.js 18+ y sus paquetes npm (Claude Code no los instala por los `overrides` de su `package.json`) |
+| [CLI-Anything](https://github.com/HKUDS/CLI-Anything) | convertir programas con interfaz gráfica en CLIs que los agentes pueden usar | `cli-anything@cli-anything` | Git 2+, Python 3.10+ con `click`, `pytest`, `prompt_toolkit` |
 
 ```
 brainhud dependencias              # qué falta
 brainhud dependencias --instalar   # instala plugins, paquetes npm y módulos de Python (pregunta antes; --si no)
 ```
 
-Después de instalar, `/reload-plugins`. Lo de Python se revisa una vez al día (`~/.brainhud/dependencias.json`); el
+Git, Node.js y Python se revisan aunque el plugin todavía no esté (sin Git no se puede bajar el plugin de su
+marketplace); como son programas de la máquina, se indican para instalarlos a mano (con el comando de `winget` en
+Windows). Después de instalar, `/reload-plugins`. Los programas y Python se revisan una vez al día
+(`~/.brainhud/dependencias.json`); el
 aviso al iniciar se apaga con `"pedir_dependencias": false`.
 
 Qué aprovecha BrainHUD de ECC: sus **instintos** con confianza ≥ 0,5 entran a la memoria como notas de referencia

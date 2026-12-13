@@ -51,7 +51,7 @@ impl<I: InspectorDependencias + ?Sized, E: EjecutorPasos + ?Sized> InstalarDepen
                 .into_iter()
                 .filter(|p| match p {
                     Paso::Manual(t) => !manuales.contains(t),
-                    Paso::Comando { .. } => !hechos.iter().any(|(h, _)| h == p),
+                    Paso::Comando { .. } | Paso::Fuente(_) => !hechos.iter().any(|(h, _)| h == p),
                 })
                 .collect();
             if nuevos.is_empty() {
@@ -60,7 +60,7 @@ impl<I: InspectorDependencias + ?Sized, E: EjecutorPasos + ?Sized> InstalarDepen
             for p in nuevos {
                 match p {
                     Paso::Manual(t) => manuales.push(t),
-                    Paso::Comando { .. } => {
+                    Paso::Comando { .. } | Paso::Fuente(_) => {
                         let r = self.ejecutor.ejecutar(&p).map(|_| ()).map_err(|e| e.to_string());
                         hechos.push((p, r));
                     }
@@ -85,6 +85,16 @@ mod pruebas {
         obs: RefCell<Observacion>,
         corridos: RefCell<Vec<String>>,
         falla: Option<&'static str>,
+    }
+
+    /// Una máquina con Git y Node.js (lo que una PC de desarrollo ya suele tener).
+    fn con_programas(m: Maquina) -> Maquina {
+        {
+            let mut o = m.obs.borrow_mut();
+            o.programas.insert("git".into(), (2, 56));
+            o.programas.insert("node".into(), (24, 1));
+        }
+        m
     }
 
     impl InspectorDependencias for Maquina {
@@ -119,18 +129,22 @@ mod pruebas {
                     _ => {}
                 }
             }
+            if let Paso::Fuente(f) = paso {
+                o.fuentes.insert(f.id.into());
+            }
             Ok(String::new())
         }
     }
 
     #[test]
     fn desde_cero_instala_plugins_y_despues_sus_requisitos() {
-        let m = Maquina::default();
+        let m = con_programas(Maquina::default());
         m.obs.borrow_mut().python = Some((3, 12));
         let inf = InstalarDependencias { inspector: &m, ejecutor: &m, deps: DEPENDENCIAS }.ejecutar();
         assert!(inf.completo(), "{:?}", inf.estado);
         let c = m.corridos.borrow();
-        assert_eq!(c.len(), 6, "{c:?}");
+        assert_eq!(c.len(), 7, "{c:?}");
+        assert!(c.iter().any(|x| x.contains("Nerd Font")), "la fuente de la consola también se instala");
         assert!(c[0].starts_with("claude plugin marketplace add affaan-m/ECC"));
         assert!(c.iter().any(|x| x.contains("npm install") && x.contains("C:/cache/ecc@ecc")), "los paquetes npm van en la carpeta real del plugin");
         assert!(c.iter().any(|x| x.ends_with("pip install --user click pytest prompt_toolkit")));
@@ -138,7 +152,7 @@ mod pruebas {
 
     #[test]
     fn sin_python_queda_manual_y_no_se_repiten_pasos() {
-        let m = Maquina::default();
+        let m = con_programas(Maquina::default());
         let inf = InstalarDependencias { inspector: &m, ejecutor: &m, deps: DEPENDENCIAS }.ejecutar();
         assert!(!inf.completo());
         assert_eq!(inf.manuales.len(), 1);
@@ -149,11 +163,22 @@ mod pruebas {
 
     #[test]
     fn un_paso_que_falla_se_informa_y_no_se_reintenta() {
-        let m = Maquina { falla: Some("HKUDS"), ..Default::default() };
+        let m = con_programas(Maquina { falla: Some("HKUDS"), ..Default::default() });
         m.obs.borrow_mut().python = Some((3, 12));
         let inf = InstalarDependencias { inspector: &m, ejecutor: &m, deps: DEPENDENCIAS }.ejecutar();
         assert!(inf.hechos.iter().any(|(p, r)| p.como_texto().contains("HKUDS") && r.is_err()));
         assert!(inf.estado.iter().find(|e| e.id == "ecc").unwrap().lista(), "lo demás se instala igual");
         assert_eq!(m.corridos.borrow().iter().filter(|x| x.contains("HKUDS")).count(), 1);
+    }
+
+    #[test]
+    fn sin_git_ni_node_los_pide_a_mano_una_sola_vez() {
+        let m = Maquina::default();
+        m.obs.borrow_mut().python = Some((3, 12));
+        let inf = InstalarDependencias { inspector: &m, ejecutor: &m, deps: DEPENDENCIAS }.ejecutar();
+        assert!(!inf.completo());
+        let git = inf.manuales.iter().filter(|t| t.starts_with("Instala Git")).count();
+        assert_eq!(git, 1, "Git lo piden los dos plugins, pero se pide una vez: {:?}", inf.manuales);
+        assert!(inf.manuales.iter().any(|t| t.starts_with("Instala Node.js") && t.contains("winget")), "{:?}", inf.manuales);
     }
 }

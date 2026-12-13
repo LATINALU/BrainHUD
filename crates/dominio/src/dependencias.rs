@@ -4,6 +4,13 @@
 //! - **ECC** (Everything Claude Code): skills, agentes, hooks de calidad, costos e instintos.
 //! - **CLI-Anything**: convierte programas con interfaz gráfica en CLIs que los agentes pueden usar.
 //!
+//! Y esos plugins, en programas de la máquina: Git (para bajarlos de su marketplace), Node.js (los
+//! paquetes npm de ECC) y Python (CLI-Anything). Esos se revisan aunque el plugin no esté todavía:
+//! sin ellos no se puede ni instalar.
+//!
+//! La consola de BrainHUD (la línea de estado con neuronas) viene con el plugin y siempre está; para
+//! su estilo con íconos y separadores necesita una Nerd Font, que no es un plugin sino una fuente.
+//!
 //! Aquí está el catálogo, cómo se evalúa lo que se vio en la máquina y qué pasos arreglan lo que falta.
 //! Mirar la máquina y ejecutar los pasos es de la infraestructura (puertos en [`crate::puertos`]).
 
@@ -11,14 +18,64 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+/// Un programa de la máquina, buscado en el PATH.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Programa {
+    /// El ejecutable (`git`, `node`).
+    pub id: &'static str,
+    pub nombre: &'static str,
+    pub minimo: (u32, u32),
+    /// Cómo se instala, en una línea.
+    pub instalar: &'static str,
+}
+
+pub const GIT: Programa = Programa {
+    id: "git",
+    nombre: "Git",
+    minimo: (2, 0),
+    instalar: "git-scm.com; en Windows: winget install Git.Git",
+};
+
+pub const NODE: Programa = Programa {
+    id: "node",
+    nombre: "Node.js",
+    minimo: (18, 0),
+    instalar: "nodejs.org (trae npm); en Windows: winget install OpenJS.NodeJS.LTS",
+};
+
+const PYTHON_INSTALAR: &str = "python.org; en Windows: winget install Python.Python.3.12";
+
+/// Una fuente de la máquina.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Fuente {
+    /// Cómo se reconoce en los nombres de archivo de las fuentes instaladas (`NerdFont`).
+    pub id: &'static str,
+    pub nombre: &'static str,
+}
+
+pub const NERD_FONT: Fuente = Fuente { id: "NerdFont", nombre: "JetBrainsMono Nerd Font Mono" };
+
+/// Un plugin de Claude Code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plugin {
+    /// Identificador en Claude Code (`nombre@marketplace`).
+    pub id: &'static str,
+    /// Repositorio del marketplace (`dueño/repo` de GitHub).
+    pub marketplace: &'static str,
+}
+
 /// Algo más que el plugin necesita para funcionar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requisito {
+    /// Un programa de la máquina con esta versión mínima.
+    Programa(Programa),
     /// Python con esta versión mínima y estos módulos.
     Python { minimo: (u32, u32), modulos: &'static [&'static str] },
     /// Paquetes npm dentro de la carpeta del plugin (Claude Code no instala los de ECC porque su
     /// `package.json` usa `overrides`). Se comprueba por este paquete.
     PaquetesNode { muestra: &'static str },
+    /// Una fuente instalada en la máquina.
+    Fuente(Fuente),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +84,8 @@ pub struct Dependencia {
     pub nombre: &'static str,
     /// Para qué la usa BrainHUD, en una línea.
     pub para_que: &'static str,
-    /// Identificador del plugin en Claude Code (`nombre@marketplace`).
-    pub plugin: &'static str,
-    /// Repositorio del marketplace (`dueño/repo` de GitHub).
-    pub marketplace: &'static str,
+    /// El plugin de Claude Code, si la dependencia es uno.
+    pub plugin: Option<Plugin>,
     pub requisitos: &'static [Requisito],
 }
 
@@ -39,17 +94,25 @@ pub const DEPENDENCIAS: &[Dependencia] = &[
         id: "ecc",
         nombre: "ECC (Everything Claude Code)",
         para_que: "skills y agentes de calidad, hooks de seguridad, costo real por sesión e instintos aprendidos",
-        plugin: "ecc@ecc",
-        marketplace: "affaan-m/ECC",
-        requisitos: &[Requisito::PaquetesNode { muestra: "ajv" }],
+        plugin: Some(Plugin { id: "ecc@ecc", marketplace: "affaan-m/ECC" }),
+        requisitos: &[Requisito::Programa(GIT), Requisito::Programa(NODE), Requisito::PaquetesNode { muestra: "ajv" }],
     },
     Dependencia {
         id: "cli-anything",
         nombre: "CLI-Anything",
         para_que: "convertir programas con interfaz gráfica en CLIs que los agentes pueden usar",
-        plugin: "cli-anything@cli-anything",
-        marketplace: "HKUDS/CLI-Anything",
-        requisitos: &[Requisito::Python { minimo: (3, 10), modulos: &["click", "pytest", "prompt_toolkit"] }],
+        plugin: Some(Plugin { id: "cli-anything@cli-anything", marketplace: "HKUDS/CLI-Anything" }),
+        requisitos: &[
+            Requisito::Programa(GIT),
+            Requisito::Python { minimo: (3, 10), modulos: &["click", "pytest", "prompt_toolkit"] },
+        ],
+    },
+    Dependencia {
+        id: "consola",
+        nombre: "Consola de BrainHUD",
+        para_que: "la línea de estado con íconos y separadores (estilo powerline)",
+        plugin: None,
+        requisitos: &[Requisito::Fuente(NERD_FONT)],
     },
 ];
 
@@ -72,11 +135,19 @@ pub struct Observacion {
     pub modulos_python: BTreeSet<String>,
     /// Carpetas `node_modules/<paquete>` que existen (rutas de plugin con el paquete que se buscó).
     pub paquetes_node: BTreeSet<String>,
+    /// Programa (`git`, `node`) → versión (mayor, menor), de los que se encontraron.
+    #[serde(default)]
+    pub programas: BTreeMap<String, (u32, u32)>,
+    /// Fuentes (por su `id`) que se encontraron instaladas.
+    #[serde(default)]
+    pub fuentes: BTreeSet<String>,
 }
 
 /// Qué le falta a una dependencia.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Falta {
+    /// Falta un programa de la máquina, o es más viejo que el mínimo.
+    Programa { programa: Programa, tiene: Option<(u32, u32)> },
     /// El plugin no está instalado.
     Plugin,
     /// Está instalado pero apagado.
@@ -87,17 +158,26 @@ pub enum Falta {
     ModulosPython(Vec<String>),
     /// Faltan los paquetes npm en la carpeta del plugin.
     PaquetesNode { ruta: String },
+    /// Falta una fuente.
+    Fuente(Fuente),
 }
 
 impl Falta {
     pub fn describir(&self) -> String {
         match self {
+            Self::Programa { programa: p, tiene: None } => {
+                format!("necesita {} {}.{}+ y no se encontró", p.nombre, p.minimo.0, p.minimo.1)
+            }
+            Self::Programa { programa: p, tiene: Some((x, y)) } => {
+                format!("necesita {} {}.{}+ (hay {x}.{y})", p.nombre, p.minimo.0, p.minimo.1)
+            }
             Self::Plugin => "no está instalado".into(),
             Self::Deshabilitado => "está instalado pero deshabilitado".into(),
             Self::Python { tiene: None, minimo: (a, b) } => format!("necesita Python {a}.{b}+ y no se encontró Python"),
             Self::Python { tiene: Some((x, y)), minimo: (a, b) } => format!("necesita Python {a}.{b}+ (hay {x}.{y})"),
             Self::ModulosPython(m) => format!("faltan módulos de Python: {}", m.join(", ")),
             Self::PaquetesNode { .. } => "faltan sus paquetes npm (Claude Code no los instala)".into(),
+            Self::Fuente(f) => format!("necesita la fuente {} y no está instalada", f.nombre),
         }
     }
 }
@@ -116,36 +196,52 @@ impl EstadoDependencia {
     }
 }
 
-/// Qué falta de cada dependencia según lo observado.
+/// Qué falta de cada dependencia según lo observado. Primero lo de la máquina (sin eso no se puede
+/// instalar el plugin), después el plugin y al final lo que vive dentro de su carpeta.
 pub fn evaluar(deps: &[Dependencia], obs: &Observacion) -> Vec<EstadoDependencia> {
     deps.iter()
         .map(|d| {
             let mut faltas = Vec::new();
-            match obs.plugins.get(d.plugin) {
-                None => faltas.push(Falta::Plugin),
+            for r in d.requisitos {
+                match *r {
+                    Requisito::Programa(programa) => match obs.programas.get(programa.id) {
+                        Some(v) if *v >= programa.minimo => {}
+                        tiene => faltas.push(Falta::Programa { programa, tiene: tiene.copied() }),
+                    },
+                    Requisito::Python { minimo, modulos } => match obs.python {
+                        Some(v) if v >= minimo => {
+                            let sin: Vec<String> = modulos
+                                .iter()
+                                .filter(|m| !obs.modulos_python.contains(**m))
+                                .map(|m| m.to_string())
+                                .collect();
+                            if !sin.is_empty() {
+                                faltas.push(Falta::ModulosPython(sin));
+                            }
+                        }
+                        tiene => faltas.push(Falta::Python { tiene, minimo }),
+                    },
+                    Requisito::PaquetesNode { .. } => {}
+                    Requisito::Fuente(f) => {
+                        if !obs.fuentes.contains(f.id) {
+                            faltas.push(Falta::Fuente(f));
+                        }
+                    }
+                }
+            }
+            let Some(plugin) = d.plugin else {
+                return EstadoDependencia { id: d.id, nombre: d.nombre, faltas };
+            };
+            match obs.plugins.get(plugin.id) {
+                None => faltas.insert(primera_del_plugin(&faltas), Falta::Plugin),
                 Some(p) => {
                     if !p.habilitado {
-                        faltas.push(Falta::Deshabilitado);
+                        faltas.insert(primera_del_plugin(&faltas), Falta::Deshabilitado);
                     }
                     for r in d.requisitos {
-                        match *r {
-                            Requisito::Python { minimo, modulos } => match obs.python {
-                                Some(v) if v >= minimo => {
-                                    let sin: Vec<String> = modulos
-                                        .iter()
-                                        .filter(|m| !obs.modulos_python.contains(**m))
-                                        .map(|m| m.to_string())
-                                        .collect();
-                                    if !sin.is_empty() {
-                                        faltas.push(Falta::ModulosPython(sin));
-                                    }
-                                }
-                                tiene => faltas.push(Falta::Python { tiene, minimo }),
-                            },
-                            Requisito::PaquetesNode { muestra } => {
-                                if !obs.paquetes_node.contains(&ruta_paquete(&p.ruta, muestra)) {
-                                    faltas.push(Falta::PaquetesNode { ruta: p.ruta.clone() });
-                                }
+                        if let Requisito::PaquetesNode { muestra } = *r {
+                            if !obs.paquetes_node.contains(&ruta_paquete(&p.ruta, muestra)) {
+                                faltas.push(Falta::PaquetesNode { ruta: p.ruta.clone() });
                             }
                         }
                     }
@@ -154,6 +250,11 @@ pub fn evaluar(deps: &[Dependencia], obs: &Observacion) -> Vec<EstadoDependencia
             EstadoDependencia { id: d.id, nombre: d.nombre, faltas }
         })
         .collect()
+}
+
+/// Dónde va lo del plugin: después de los programas, antes de Python y sus módulos.
+fn primera_del_plugin(faltas: &[Falta]) -> usize {
+    faltas.iter().take_while(|f| matches!(f, Falta::Programa { .. })).count()
 }
 
 /// Ruta (con `/`) de un paquete npm dentro de la carpeta de un plugin.
@@ -168,6 +269,8 @@ pub enum Paso {
     Comando { programa: &'static str, argumentos: Vec<String>, carpeta: Option<String> },
     /// Algo que la persona tiene que hacer a mano (instalar Python, por ejemplo).
     Manual(String),
+    /// Instalar una fuente para el usuario (viene incluida en BrainHUD; la copia y registra quien ejecuta).
+    Fuente(Fuente),
 }
 
 impl Paso {
@@ -186,6 +289,7 @@ impl Paso {
                 }
             }
             Self::Manual(t) => t.clone(),
+            Self::Fuente(f) => format!("instalar la fuente {} para tu usuario (viene incluida en BrainHUD)", f.nombre),
         }
     }
 }
@@ -198,13 +302,33 @@ pub fn pasos(deps: &[Dependencia], estados: &[EstadoDependencia]) -> Vec<Paso> {
         let Some(d) = deps.iter().find(|d| d.id == e.id) else { continue };
         for f in &e.faltas {
             match f {
-                Falta::Plugin => {
-                    out.push(Paso::comando("claude", &["plugin", "marketplace", "add", d.marketplace]));
-                    out.push(Paso::comando("claude", &["plugin", "install", d.plugin, "--scope", "user"]));
+                Falta::Programa { programa: p, .. } => {
+                    let paso = Paso::Manual(format!(
+                        "Instala {} {}.{} o más nuevo ({}) y vuelve a correr `brainhud dependencias`.",
+                        p.nombre, p.minimo.0, p.minimo.1, p.instalar
+                    ));
+                    // Git lo piden los dos plugins: se pide una vez.
+                    if !out.contains(&paso) {
+                        out.push(paso);
+                    }
                 }
-                Falta::Deshabilitado => out.push(Paso::comando("claude", &["plugin", "enable", d.plugin])),
+                Falta::Plugin => {
+                    if let Some(pl) = d.plugin {
+                        out.push(Paso::comando("claude", &["plugin", "marketplace", "add", pl.marketplace]));
+                        out.push(Paso::comando("claude", &["plugin", "install", pl.id, "--scope", "user"]));
+                    }
+                }
+                Falta::Deshabilitado => {
+                    if let Some(pl) = d.plugin {
+                        out.push(Paso::comando("claude", &["plugin", "enable", pl.id]));
+                    }
+                }
+                // Viene incluida en BrainHUD: se instala sin internet ni administrador.
+                Falta::Fuente(f) => out.push(Paso::Fuente(*f)),
                 Falta::Python { minimo: (a, b), .. } => {
-                    out.push(Paso::Manual(format!("Instala Python {a}.{b} o más nuevo (python.org) y vuelve a correr `brainhud dependencias`.")))
+                    out.push(Paso::Manual(format!(
+                        "Instala Python {a}.{b} o más nuevo ({PYTHON_INSTALAR}) y vuelve a correr `brainhud dependencias`."
+                    )))
                 }
                 Falta::ModulosPython(m) => {
                     let mut args = vec!["-m", "pip", "install", "--user"];
@@ -222,8 +346,16 @@ pub fn pasos(deps: &[Dependencia], estados: &[EstadoDependencia]) -> Vec<Paso> {
     out
 }
 
-/// Lo que se le dice al agente al iniciar sesión si falta algo (`None` si está todo).
-pub fn aviso_inicio(estados: &[EstadoDependencia]) -> Option<String> {
+/// Lo que se dice al iniciar sesión si falta algo: al agente (para que ofrezca instalarlo) y a la
+/// persona, directo en su pantalla (para que se entere aunque el agente no lo mencione).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvisoInicio {
+    pub agente: String,
+    pub usuario: String,
+}
+
+/// `None` si está todo.
+pub fn aviso_inicio(estados: &[EstadoDependencia]) -> Option<AvisoInicio> {
     let faltan: Vec<&EstadoDependencia> = estados.iter().filter(|e| !e.lista()).collect();
     if faltan.is_empty() {
         return None;
@@ -236,27 +368,54 @@ pub fn aviso_inicio(estados: &[EstadoDependencia]) -> Option<String> {
             format!("{} ({para}): {}", e.nombre, que.join("; "))
         })
         .collect();
-    Some(format!(
+    let agente = format!(
         "BrainHUD necesita sus dependencias para funcionar al 100 %. Falta: {}. En tu primera respuesta, en dos líneas, \
          ofrécele al usuario instalarlas; si acepta, corre `brainhud dependencias --instalar --si` (instala los plugins, \
-         sus paquetes y lo que falte; al terminar, que haga /reload-plugins). Si no acepta, no insistas en esta sesión.",
+         sus paquetes y lo que falte; los programas como Git, Node.js o Python se los indica para instalarlos a mano; al \
+         terminar, que haga /reload-plugins). Si no acepta, no insistas en esta sesión.",
         lista.join(" · ")
-    ))
+    );
+    let usuario = format!(
+        "BrainHUD: faltan dependencias para funcionar al 100 %.\n{}\nPídele a Claude que las instale, o corre `brainhud dependencias --instalar`. \
+         (Para no ver este aviso: \"pedir_dependencias\": false en ~/.brainhud/config.json.)",
+        faltan
+            .iter()
+            .map(|e| {
+                let que: Vec<String> = e.faltas.iter().map(Falta::describir).collect();
+                format!("  • {}: {}", e.nombre, que.join("; "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    Some(AvisoInicio { agente, usuario })
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
 
-    fn obs_completa() -> Observacion {
+    /// Una máquina con los programas de base y sin plugins.
+    fn obs_base() -> Observacion {
         let mut o = Observacion { python: Some((3, 12)), ..Default::default() };
-        o.plugins.insert("ecc@ecc".into(), PluginVisto { habilitado: true, ruta: r"C:\p\ecc".into() });
-        o.plugins.insert("cli-anything@cli-anything".into(), PluginVisto { habilitado: true, ruta: "C:/p/cli".into() });
-        o.paquetes_node.insert(ruta_paquete(r"C:\p\ecc", "ajv"));
+        o.programas.insert("git".into(), (2, 56));
+        o.programas.insert("node".into(), (24, 1));
+        o.fuentes.insert(NERD_FONT.id.into());
         for m in ["click", "pytest", "prompt_toolkit"] {
             o.modulos_python.insert(m.into());
         }
         o
+    }
+
+    fn obs_completa() -> Observacion {
+        let mut o = obs_base();
+        o.plugins.insert("ecc@ecc".into(), PluginVisto { habilitado: true, ruta: r"C:\p\ecc".into() });
+        o.plugins.insert("cli-anything@cli-anything".into(), PluginVisto { habilitado: true, ruta: "C:/p/cli".into() });
+        o.paquetes_node.insert(ruta_paquete(r"C:\p\ecc", "ajv"));
+        o
+    }
+
+    fn textos(e: &[EstadoDependencia]) -> Vec<String> {
+        pasos(DEPENDENCIAS, e).iter().map(Paso::como_texto).collect()
     }
 
     #[test]
@@ -269,11 +428,11 @@ mod pruebas {
 
     #[test]
     fn sin_plugins_pide_instalar_los_dos_por_su_marketplace() {
-        let e = evaluar(DEPENDENCIAS, &Observacion::default());
-        assert!(e.iter().all(|x| x.faltas == vec![Falta::Plugin]));
-        let p: Vec<String> = pasos(DEPENDENCIAS, &e).iter().map(Paso::como_texto).collect();
+        let e = evaluar(DEPENDENCIAS, &obs_base());
+        assert!(e.iter().filter(|x| x.id != "consola").all(|x| x.faltas == vec![Falta::Plugin]), "{e:?}");
+        assert!(e.iter().find(|x| x.id == "consola").unwrap().lista(), "con la fuente, la consola no pide nada");
         assert_eq!(
-            p,
+            textos(&e),
             vec![
                 "claude plugin marketplace add affaan-m/ECC",
                 "claude plugin install ecc@ecc --scope user",
@@ -282,7 +441,45 @@ mod pruebas {
             ]
         );
         let a = aviso_inicio(&e).unwrap();
-        assert!(a.contains("ECC") && a.contains("CLI-Anything") && a.contains("brainhud dependencias --instalar"));
+        assert!(a.agente.contains("ECC") && a.agente.contains("CLI-Anything") && a.agente.contains("brainhud dependencias --instalar"));
+        assert!(a.usuario.starts_with("BrainHUD: faltan dependencias") && a.usuario.contains("• ECC"), "{}", a.usuario);
+    }
+
+    #[test]
+    fn una_maquina_nueva_pide_primero_los_programas() {
+        let e = evaluar(DEPENDENCIAS, &Observacion::default());
+        assert_eq!(
+            e[0].faltas,
+            vec![
+                Falta::Programa { programa: GIT, tiene: None },
+                Falta::Programa { programa: NODE, tiene: None },
+                Falta::Plugin,
+            ]
+        );
+        assert_eq!(
+            e[1].faltas,
+            vec![
+                Falta::Programa { programa: GIT, tiene: None },
+                Falta::Plugin,
+                Falta::Python { tiene: None, minimo: (3, 10) },
+            ]
+        );
+        let p = textos(&e);
+        assert_eq!(p.iter().filter(|t| t.starts_with("Instala Git")).count(), 1, "Git se pide una vez: {p:?}");
+        assert!(p[0].starts_with("Instala Git") && p[1].starts_with("Instala Node.js"), "{p:?}");
+        assert!(p.iter().any(|t| t.starts_with("Instala Python 3.10")), "{p:?}");
+        let a = aviso_inicio(&e).unwrap();
+        assert!(a.usuario.contains("necesita Node.js 18.0+ y no se encontró"), "{}", a.usuario);
+    }
+
+    #[test]
+    fn un_programa_viejo_cuenta_como_falta() {
+        let mut o = obs_completa();
+        o.programas.insert("node".into(), (16, 20));
+        let e = evaluar(DEPENDENCIAS, &o);
+        assert_eq!(e[0].faltas, vec![Falta::Programa { programa: NODE, tiene: Some((16, 20)) }]);
+        assert_eq!(e[0].faltas[0].describir(), "necesita Node.js 18.0+ (hay 16.20)");
+        assert!(e[1].lista());
     }
 
     #[test]
@@ -294,9 +491,8 @@ mod pruebas {
         let e = evaluar(DEPENDENCIAS, &o);
         assert_eq!(e[0].faltas, vec![Falta::PaquetesNode { ruta: r"C:\p\ecc".into() }]);
         assert_eq!(e[1].faltas, vec![Falta::Deshabilitado, Falta::ModulosPython(vec!["pytest".into()])]);
-        let p: Vec<String> = pasos(DEPENDENCIAS, &e).iter().map(Paso::como_texto).collect();
         assert_eq!(
-            p,
+            textos(&e),
             vec![
                 r"(en C:\p\ecc) npm install --ignore-scripts --no-audit --no-fund",
                 "claude plugin enable cli-anything@cli-anything",
@@ -314,5 +510,16 @@ mod pruebas {
         assert!(matches!(pasos(DEPENDENCIAS, &e)[0], Paso::Manual(_)));
         o.python = None;
         assert!(evaluar(DEPENDENCIAS, &o)[1].faltas[0].describir().contains("no se encontró Python"));
+    }
+
+    #[test]
+    fn sin_la_nerd_font_la_consola_pide_instalarla_y_no_es_un_plugin() {
+        let mut o = obs_completa();
+        o.fuentes.clear();
+        let e = evaluar(DEPENDENCIAS, &o);
+        let consola = e.iter().find(|x| x.id == "consola").unwrap();
+        assert_eq!(consola.faltas, vec![Falta::Fuente(NERD_FONT)], "nada de «plugin no instalado»");
+        assert_eq!(pasos(DEPENDENCIAS, &e), vec![Paso::Fuente(NERD_FONT)]);
+        assert!(aviso_inicio(&e).unwrap().usuario.contains("Nerd Font"));
     }
 }
