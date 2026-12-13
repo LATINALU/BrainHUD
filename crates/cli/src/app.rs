@@ -180,6 +180,11 @@ impl App {
         }
     }
 
+    /// Sube el repo de contexto en segundo plano (al cerrar una sesión).
+    pub fn subir_contexto_en_fondo(&self) {
+        Self::en_fondo(&["contexto", "subir", "--silencioso"]);
+    }
+
     fn en_fondo(args: &[&str]) {
         let Ok(exe) = std::env::current_exe() else { return };
         let mut cmd = std::process::Command::new(exe);

@@ -51,7 +51,7 @@ impl<I: InspectorDependencias + ?Sized, E: EjecutorPasos + ?Sized> InstalarDepen
                 .into_iter()
                 .filter(|p| match p {
                     Paso::Manual(t) => !manuales.contains(t),
-                    Paso::Comando { .. } | Paso::Fuente(_) => !hechos.iter().any(|(h, _)| h == p),
+                    Paso::Comando { .. } | Paso::Fuente(_) | Paso::Terminal(_) => !hechos.iter().any(|(h, _)| h == p),
                 })
                 .collect();
             if nuevos.is_empty() {
@@ -60,7 +60,7 @@ impl<I: InspectorDependencias + ?Sized, E: EjecutorPasos + ?Sized> InstalarDepen
             for p in nuevos {
                 match p {
                     Paso::Manual(t) => manuales.push(t),
-                    Paso::Comando { .. } | Paso::Fuente(_) => {
+                    Paso::Comando { .. } | Paso::Fuente(_) | Paso::Terminal(_) => {
                         let r = self.ejecutor.ejecutar(&p).map(|_| ()).map_err(|e| e.to_string());
                         hechos.push((p, r));
                     }
@@ -132,6 +132,9 @@ mod pruebas {
             if let Paso::Fuente(f) = paso {
                 o.fuentes.insert(f.id.into());
             }
+            if let Paso::Terminal(_) = paso {
+                o.acceso_terminal = Some(true);
+            }
             Ok(String::new())
         }
     }
@@ -148,6 +151,19 @@ mod pruebas {
         assert!(c[0].starts_with("claude plugin marketplace add affaan-m/ECC"));
         assert!(c.iter().any(|x| x.contains("npm install") && x.contains("C:/cache/ecc@ecc")), "los paquetes npm van en la carpeta real del plugin");
         assert!(c.iter().any(|x| x.ends_with("pip install --user click pytest prompt_toolkit")));
+    }
+
+    #[test]
+    fn en_windows_crea_el_acceso_a_la_terminal_una_vez() {
+        let m = con_programas(Maquina::default());
+        {
+            let mut o = m.obs.borrow_mut();
+            o.python = Some((3, 12));
+            o.acceso_terminal = Some(false);
+        }
+        let inf = InstalarDependencias { inspector: &m, ejecutor: &m, deps: DEPENDENCIAS }.ejecutar();
+        assert!(inf.completo(), "{:?}", inf.estado);
+        assert_eq!(m.corridos.borrow().iter().filter(|x| x.contains("Windows Terminal")).count(), 1);
     }
 
     #[test]

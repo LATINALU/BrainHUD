@@ -47,6 +47,40 @@ pub struct Config {
     pub pedir_dependencias: bool,
     /// Acceso remoto (`brainhud serve`): qué proyectos se comparten y con qué límites.
     pub remoto: ConfigRemota,
+    /// Repositorio privado de contexto (`brainhud contexto`): qué repo, qué se excluye y si se sube solo.
+    pub contexto: ConfigContexto,
+}
+
+/// El repo privado de contexto. Sin `repo`, no se sube nada.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ConfigContexto {
+    /// `dueño/nombre` del repo privado en GitHub.
+    pub repo: Option<String>,
+    /// Palabras que dejan fuera una nota (en su ruta o en su texto), además de las de fábrica.
+    pub excluir: Vec<String>,
+    /// Subirlo al cerrar cada sesión de Claude Code.
+    pub automatico: bool,
+    /// La persona ya vio la lista exacta de lo que sube y de lo que queda fuera, y la aceptó.
+    pub confirmado: bool,
+    /// De dónde aceptó que salga (`brainhud`, `claude:<carpeta>`, `skill:<nombre>`). Si aparece
+    /// uno nuevo, la subida automática se detiene hasta que lo revise (`brainhud contexto subir --si`).
+    pub origenes: Vec<String>,
+}
+
+impl Default for ConfigContexto {
+    fn default() -> Self {
+        Self { repo: None, excluir: Vec::new(), automatico: true, confirmado: false, origenes: Vec::new() }
+    }
+}
+
+impl ConfigContexto {
+    /// La lista de exclusión completa: la de fábrica (notas de voz) más la de la persona.
+    pub fn exclusiones(&self) -> Vec<String> {
+        let mut v: Vec<String> = brainhud_dominio::contexto::EXCLUIR_DE_FABRICA.iter().map(|s| s.to_string()).collect();
+        v.extend(self.excluir.iter().filter(|s| !s.trim().is_empty()).cloned());
+        v
+    }
 }
 
 /// Lo que comparte `brainhud serve`. Sin proyectos, no comparte nada.
@@ -100,6 +134,7 @@ impl Default for Config {
             presupuesto: Default::default(),
             pedir_dependencias: true,
             remoto: ConfigRemota::default(),
+            contexto: ConfigContexto::default(),
         }
     }
 }

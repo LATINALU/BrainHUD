@@ -22,6 +22,24 @@ aprende (`recordar`) lo saben todos los demás.
 *La segunda captura usa un cerebro de demostración armado con 20 repositorios públicos de herramientas para agentes y
 sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
+## Novedades de la 0.7.7
+
+- **Lanzador de terminal: acceso «BrainHUD» en el escritorio.** Al instalar las dependencias (`brainhud dependencias --instalar`) se crea un
+  acceso directo que abre **Windows Terminal** con el perfil de BrainHUD: `cmd` con la Nerd Font, la paleta One Half
+  Dark y 150 columnas, para que la consola se vea completa (la consola clásica de `cmd` no dibuja el estilo
+  powerline).
+  - Si Windows Terminal ya está instalado, solo se le agrega el perfil, sin tocar tu configuración.
+  - Si no está (Windows LTSC, servidores), se baja la versión portable 1.25.3131.0 de Microsoft a
+    `~/.brainhud/terminal`, sin administrador. Antes de abrirla se comprueba su SHA-256: si no coincide, no se usa.
+- **Bóveda de contexto: tu contexto en un repo privado de GitHub** (`brainhud contexto`), para una PC nueva sin copiar el código ni el
+  índice. Sube:
+  - tus notas de memoria (de BrainHUD y de Claude Code);
+  - las fichas de tus proyectos y de los de terceros;
+  - tus skills propias.
+
+  La primera vez solo te muestra la lista exacta de lo que subiría y de lo que queda fuera. Desde que la aceptas, se
+  sube sola al cerrar cada sesión. Ver [Bóveda de contexto](#bóveda-de-contexto-otra-pc).
+
 ## Novedades de la 0.7.6
 
 - **Tareas en segundo plano, a la derecha de la consola.** Cada comando, agente, monitor o flujo que sigue corriendo
@@ -451,10 +469,40 @@ unzip brainhud-linux-x64.zip
 
 ## Privacidad
 
-Nada sale de tu computadora: no hay red, ni telemetría. La base guarda rutas, firmas, comentarios de documentación y el
+Nada sale de tu computadora: no hay red, ni telemetría. La única excepción es el [repo de contexto](#bóveda-de-contexto-otra-pc),
+y solo si tú lo creas y aceptas la lista de lo que sube. La base guarda rutas, firmas, comentarios de documentación y el
 texto de tus notas; los hooks guardan rutas tocadas y la hora, nunca el texto de tus mensajes. `ver_codigo` solo abre
 archivos que ya están indexados y se niega con `.env`, claves y `.ssh`. Lo que Claude lee de BrainHUD va a Anthropic
 como cualquier archivo que Claude abre.
+
+## Bóveda de contexto (otra PC)
+
+Un repo **privado** de GitHub con lo que BrainHUD sabe: notas de memoria, fichas de proyectos (propios y de terceros)
+y tus skills propias. Solo viaja texto: ni código, ni el índice, ni archivos de más de 1 MB.
+
+```
+brainhud contexto crear TU-USUARIO/brainhud-context-vault   # crea el repo privado (con gh) y lo anota
+brainhud contexto ver                                   # la lista exacta: qué sube y qué queda fuera
+brainhud contexto subir --si                            # la aceptas y sube; desde ahí, sola al cerrar cada sesión
+brainhud contexto bajar TU-USUARIO/brainhud-context-vault    # en la PC nueva (no pisa lo que ya exista; --pisar sí)
+```
+
+- **Qué queda fuera.** Los archivos de secretos (`.env`, llaves, credenciales) y lo que coincida con la lista de
+  exclusión, en el nombre o en el texto. A lo que sube se le tapan los secretos reconocibles (tokens, claves).
+  - De fábrica, la lista excluye las notas y mensajes de voz (grabaciones de personas). Se compara sin acentos,
+    mayúsculas, guiones ni markdown: «Notas_de-Vóz» también cuenta.
+  - Tus palabras se suman en `config.json` → `"contexto": { "excluir": [...] }`.
+  - En un índice (`MEMORY.md`) se quitan solo las líneas que coinciden o que enlazan a una nota que quedó fuera; el
+    resto viaja.
+- **Solo repos privados.** `subir` y `bajar` se niegan si el repo no es privado.
+- **Orígenes nuevos.** Si aparece una carpeta de memoria o una skill que no estaba cuando aceptaste la lista, la subida
+  automática se detiene hasta que la revises (`brainhud contexto ver` y `subir --si`).
+- **De varias PC al mismo repo.** Cada subida agrega y actualiza, no borra lo que otra PC aportó. Lo que pase a estar
+  excluido sí se quita del repo en la siguiente subida, pero **sigue en el historial de git**. Para borrarlo del todo
+  hay que reescribir el historial (`git filter-repo`) o crear la bóveda de nuevo.
+- **Errores de la subida automática:** se muestran arriba en `brainhud contexto ver`.
+- **Sin subida automática:** `"contexto": { "automatico": false }`. La memoria de Claude Code solo se lee si la
+  diste en el permiso de BrainHUD.
 
 ## Pruebas
 
@@ -565,6 +613,7 @@ que te ofrezca instalarlo.
 |---|---|---|---|
 | [ECC (Everything Claude Code)](https://github.com/affaan-m/ECC) | skills y agentes de calidad, hooks de seguridad, costo real por sesión e instintos aprendidos | `ecc@ecc` | Git 2+, Node.js 18+ y sus paquetes npm (Claude Code no los instala por los `overrides` de su `package.json`) |
 | [CLI-Anything](https://github.com/HKUDS/CLI-Anything) | convertir programas con interfaz gráfica en CLIs que los agentes pueden usar | `cli-anything@cli-anything` | Git 2+, Python 3.10+ con `click`, `pytest`, `prompt_toolkit` |
+| [Windows Terminal](https://github.com/microsoft/terminal) (solo Windows) | el acceso «BrainHUD» del escritorio, con la consola completa | — | si no está, la versión portable 1.25.3131.0 de Microsoft, comprobada con su SHA-256 |
 
 ```
 brainhud dependencias              # qué falta
