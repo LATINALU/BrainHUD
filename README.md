@@ -22,6 +22,27 @@ aprende (`recordar`) lo saben todos los demás.
 *La segunda captura usa un cerebro de demostración armado con 20 repositorios públicos de herramientas para agentes y
 sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
+## Novedades de la 0.7.6
+
+- **Tareas en segundo plano, a la derecha de la consola.** Cada comando, agente, monitor o flujo que sigue corriendo
+  aparece en su propio tramo, con el color de su tipo y el tiempo que lleva:
+  - comandos, amarillo;
+  - agentes, azul;
+  - monitores, cian;
+  - flujos, magenta.
+
+  Entra cuando la herramienta pasa a segundo plano y sale en cuanto llega su aviso de fin o se detiene. Se ven las 3
+  más recientes; el resto se cuenta como «+N». Como toda la consola, no gasta tokens.
+- **Primeras pruebas del plugin.** `claude plugin test .` comprueba qué llamadas dejan una tarea, el aviso de fin, el
+  tope de la lista y el tiempo que se muestra.
+
+  ![La consola de BrainHUD en estilo powerline: arriba el cerebro, las neuronas de colores, la leyenda, el proyecto y la rama; abajo la mente al 41 %, los límites de 5 h y 7 días, la caché caliente, el costo y la acción en curso, y a la derecha tres tareas en segundo plano con su tiempo](docs/img/consola-powerline.png)
+
+  ![La misma consola en estilo simple, para la consola clásica: texto con color y emojis en lugar de tramos, con dos tareas en segundo plano a la derecha](docs/img/consola-simple.png)
+
+  *Reproducción de la consola con datos de demostración, dibujada con la fuente que trae BrainHUD y la paleta One
+  Half Dark; en tu terminal se ve con tus colores y tus datos.*
+
 ## Novedades de la 0.7.5
 
 - **Gran mejora: BrainHUD instalado directamente en Muse.** Además de conectarse a tu PC por la red, ahora puedes
@@ -57,24 +78,8 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
     - fallos, rojo.
   - **El indicador de trabajo** lleva el cerebro 🧠 y dice si está pensando, escribiendo o trabajando.
   - **`/cerebro`** resume la sesión: acciones, consultas a la memoria, recuerdos guardados y archivos editados.
-  - **Tareas en segundo plano, a la derecha.** Cada comando, agente, monitor o flujo que sigue corriendo aparece en
-    su propio tramo, con el color de su tipo y el tiempo que lleva:
-    - comandos, amarillo;
-    - agentes, azul;
-    - monitores, cian;
-    - flujos, magenta.
-
-    Sale de la consola en cuanto llega su aviso de fin o se detiene. Se ven las 3 más recientes; el resto se cuenta
-    como «+N».
   - **Estilo powerline** de tramos de color en terminales modernas con Nerd Font; estilo simple en la consola clásica.
     `BRAINHUD_CONSOLA=powerline|simple` lo fuerza.
-
-  ![La consola de BrainHUD en estilo powerline: arriba el cerebro, las neuronas de colores, la leyenda, el proyecto y la rama; abajo la mente al 41 %, los límites de 5 h y 7 días, la caché caliente, el costo y la acción en curso, y a la derecha tres tareas en segundo plano con su tiempo](docs/img/consola-powerline.png)
-
-  ![La misma consola en estilo simple, para la consola clásica: texto con color y emojis en lugar de tramos, con dos tareas en segundo plano a la derecha](docs/img/consola-simple.png)
-
-  *Reproducción de la consola con datos de demostración, dibujada con la fuente que trae BrainHUD y la paleta One
-  Half Dark; en tu terminal se ve con tus colores y tus datos.*
 - **Nerd Font incluida.** JetBrains Mono Nerd Font (licencia OFL) viene dentro del binario. Si falta, BrainHUD la
   instala para tu usuario, sin administrador ni internet, y en Windows queda lista sin reiniciar.
 - **Catálogo de arquitecturas.** Trae las 17 arquitecturas más usadas y te recomienda la adecuada para tu proyecto.
