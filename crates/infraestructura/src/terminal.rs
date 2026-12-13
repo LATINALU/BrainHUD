@@ -11,7 +11,9 @@
 //!   paleta One Half Dark. Su ruta se anota en `<datos>/acceso_terminal.txt`; así se sabe si sigue.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(windows)]
+use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
