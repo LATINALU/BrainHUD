@@ -12,6 +12,7 @@ pub mod lectura;
 pub mod mapa;
 pub mod medico;
 pub mod parecidas;
+pub mod patrones;
 pub mod proyectos;
 pub mod reglas;
 pub mod remoto;

@@ -54,6 +54,9 @@ pub struct ReglasArquitectura {
     /// solo: el guardián lo PROPONE (ver `parece_raiz_composicion`) y la persona decide.
     #[serde(default)]
     pub raiz_composicion: Vec<String>,
+    /// Id de la arquitectura del catálogo ([`crate::patrones`]) elegida para el proyecto, si se eligió una.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arquitectura: Option<String>,
     /// De dónde salieron (archivo o «detectadas»); no se lee del JSON.
     #[serde(skip)]
     pub origen: String,
@@ -116,6 +119,7 @@ impl ReglasArquitectura {
             textos: Vec::new(),
             ignorar: vec!["**/test/**".into(), "**/tests/**".into(), "**/referencia*/**".into()],
             raiz_composicion: Vec::new(),
+            arquitectura: None,
             origen: "detectadas (DDD)".into(),
         })
     }

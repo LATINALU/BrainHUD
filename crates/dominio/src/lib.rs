@@ -21,6 +21,7 @@ pub mod instalacion;
 pub mod lectura;
 pub mod nota;
 pub mod parecidas;
+pub mod patrones;
 pub mod presupuesto;
 pub mod proyecto;
 pub mod puertos;

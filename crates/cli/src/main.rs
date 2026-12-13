@@ -14,6 +14,7 @@ mod instalar;
 mod lectura;
 mod mcp;
 mod padre;
+mod patrones;
 mod permisos;
 mod respaldos;
 mod serve;
@@ -202,6 +203,11 @@ enum Orden {
         proyecto: String,
         #[arg(long)]
         proponer: bool,
+    },
+    /// Catálogo de arquitecturas para proyectos nuevos: sin acción las lista; ver, recomendar, aplicar o registrar una propia.
+    Arquitecturas {
+        #[command(subcommand)]
+        accion: Option<patrones::Accion>,
     },
     /// Qué pruebas correr tras cambiar unos archivos (por defecto, los sin commit según git).
     Pruebas { proyecto: String, archivos: Vec<String> },
@@ -712,6 +718,7 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
             }
         }
         Orden::Arquitectura { proyecto, proponer } => print!("{}", consultas_grafo::arquitectura(&app, &proyecto, proponer)?),
+        Orden::Arquitecturas { accion } => print!("{}", patrones::correr(&app.datos, accion)?),
         Orden::Pruebas { proyecto, archivos } => print!("{}", consultas_grafo::pruebas(&app, &proyecto, &archivos)?),
         Orden::Config { iniciar } => {
             let ruta = app.datos.join("config.json");

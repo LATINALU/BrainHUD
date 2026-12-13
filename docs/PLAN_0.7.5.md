@@ -3,6 +3,7 @@
 **Para:** Ezequiel Alonso Valerio / TheosKek Software
 **Fecha:** 2026-12-13 · **Base:** BrainHUD 0.7.1, 61 proyectos reales, remoto solo lectura verificado
 **Decisión de Ezequiel:** la siguiente mejora es la **0.7.5** y contendrá todo. Él decide las versiones.
+**Complemento:** [Reducir tiempos y costos de consulta aprovechando Rust](PLAN_RENDIMIENTO_0.7.5.md).
 **Tesis:** tu memoria, en tu PC, con tu permiso. Todos tus agentes recuerdan lo mismo, y tú ves por qué.
 
 ---

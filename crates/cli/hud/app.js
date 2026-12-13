@@ -1324,6 +1324,7 @@ const REGLA_NUCLEO = [
   'Antes de cargar o seguir una skill, y antes de una tarea no trivial, Claude consulta el núcleo (`sobre`, `buscar_codigo`).',
   'Si lo anotado en la memoria choca con una skill, manda la memoria: la skill es el procedimiento, el núcleo es el criterio.',
   'Lo reutilizable y las decisiones importantes vuelven al núcleo (`/brainhud:recordar`).',
+  'Sin revisores de código automáticos (gastan muchos tokens): Claude verifica por su cuenta y pregunta una sola vez, al terminar y antes de entregar, si quieres que un experto revise.',
 ];
 
 function verNucleo() {
