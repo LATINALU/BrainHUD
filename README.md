@@ -24,6 +24,17 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
 ## Novedades de la 0.7.5
 
+- **Gran mejora: BrainHUD instalado directamente en Muse.** Además de conectarse a tu PC por la red, ahora puedes
+  instalar BrainHUD en la misma máquina donde trabaja Muse (o cualquier agente en una VM o servidor). Ya funciona así
+  con Muse, instalado en su PC interna. Es aún más eficiente:
+  - **Responde en local, en milisegundos.** El servidor MCP corre al lado del agente (`brainhud mcp`, por stdio), sin
+    viajes por la red.
+  - **No depende de tu PC.** Ni de que esté encendida ni de Tailscale: Muse tiene su propio cerebro con sus proyectos.
+  - **Todas las herramientas.** También `recordar` directo, sin pasar por la bandeja de revisión del acceso remoto.
+  - **Sin Rust.** Se baja el `.zip` de Linux, macOS o Windows de [Releases](https://github.com/LATINALU/BrainHUD/releases);
+    la instalación limpia en Linux se prueba en cada versión.
+
+  Paso a paso en [Instalarlo directamente en la máquina del agente](#instalarlo-directamente-en-la-máquina-del-agente-muse-una-vm-un-servidor).
 - **Conexión con Muse y con cualquier agente en otra máquina.** `brainhud serve` publica tu cerebro por MCP sobre HTTP
   para un agente que vive en otra computadora o VM, como Muse, por tu red privada (Tailscale). Solo comparte los
   proyectos que elijas, en solo lectura, con claves revocables al instante y los secretos tapados. Lo que el agente
@@ -46,8 +57,24 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
     - fallos, rojo.
   - **El indicador de trabajo** lleva el cerebro 🧠 y dice si está pensando, escribiendo o trabajando.
   - **`/cerebro`** resume la sesión: acciones, consultas a la memoria, recuerdos guardados y archivos editados.
+  - **Tareas en segundo plano, a la derecha.** Cada comando, agente, monitor o flujo que sigue corriendo aparece en
+    su propio tramo, con el color de su tipo y el tiempo que lleva:
+    - comandos, amarillo;
+    - agentes, azul;
+    - monitores, cian;
+    - flujos, magenta.
+
+    Sale de la consola en cuanto llega su aviso de fin o se detiene. Se ven las 3 más recientes; el resto se cuenta
+    como «+N».
   - **Estilo powerline** de tramos de color en terminales modernas con Nerd Font; estilo simple en la consola clásica.
     `BRAINHUD_CONSOLA=powerline|simple` lo fuerza.
+
+  ![La consola de BrainHUD en estilo powerline: arriba el cerebro, las neuronas de colores, la leyenda, el proyecto y la rama; abajo la mente al 41 %, los límites de 5 h y 7 días, la caché caliente, el costo y la acción en curso, y a la derecha tres tareas en segundo plano con su tiempo](docs/img/consola-powerline.png)
+
+  ![La misma consola en estilo simple, para la consola clásica: texto con color y emojis en lugar de tramos, con dos tareas en segundo plano a la derecha](docs/img/consola-simple.png)
+
+  *Reproducción de la consola con datos de demostración, dibujada con la fuente que trae BrainHUD y la paleta One
+  Half Dark; en tu terminal se ve con tus colores y tus datos.*
 - **Nerd Font incluida.** JetBrains Mono Nerd Font (licencia OFL) viene dentro del binario. Si falta, BrainHUD la
   instala para tu usuario, sin administrador ni internet, y en Windows queda lista sin reiniciar.
 - **Catálogo de arquitecturas.** Trae las 17 arquitecturas más usadas y te recomienda la adecuada para tu proyecto.
@@ -395,6 +422,27 @@ Qué garantiza:
   hay límite de pedidos por minuto y clave (`remoto.por_minuto`), y cada pedido queda en `<datos>/remoto/auditoria.jsonl`
   sin el contenido de la consulta (`brainhud clave auditoria`).
 - `GET /salud` responde sin clave y sin datos sensibles: versión, cuántos proyectos se comparten y la última indexación.
+
+### Instalarlo directamente en la máquina del agente (Muse, una VM, un servidor)
+
+Si el agente trabaja con sus propios proyectos en su máquina, lo más eficiente es instalar BrainHUD ahí mismo. Responde
+en local, sin red, y el agente tiene su propio cerebro aunque tu PC esté apagada. El acceso remoto de arriba queda para
+cuando quieres compartir **tus** proyectos con él.
+
+```
+# en la máquina del agente (ejemplo Linux; usa el .zip de tu sistema)
+curl -LO https://github.com/LATINALU/BrainHUD/releases/latest/download/brainhud-linux-x64.zip
+curl -LO https://github.com/LATINALU/BrainHUD/releases/latest/download/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing
+unzip brainhud-linux-x64.zip
+./brainhud/bin/brainhud iniciar --carpeta ~/proyectos   # qué puede leer, sin preguntas
+./brainhud/bin/brainhud instalar                      # lista los agentes que encuentra y los conecta
+```
+
+- **Si el agente corre en un editor de la lista** (Cursor, Codex, Gemini CLI, Cline, OpenCode…), `brainhud instalar`
+  lo conecta solo y deja un respaldo del archivo que toca.
+- **Si no está en la lista,** agrega en su configuración de MCP un servidor por comando (stdio) con
+  `/ruta/a/brainhud/bin/brainhud mcp`.
 
 ## Privacidad
 

@@ -13,6 +13,12 @@ export type Lugar = { carpeta: string; rama: string | null }
 /** Cómo se dibuja: con íconos y segmentos (Nerd Font en una terminal que la muestra) o simple. */
 export type Estilo = 'powerline' | 'simple'
 
+/** Qué clase de trabajo sigue corriendo en segundo plano. */
+export type TipoTarea = 'shell' | 'agente' | 'monitor' | 'flujo'
+
+/** Una tarea en segundo plano: su id (el del aviso de fin), qué es y desde cuándo (ms). */
+export type Tarea = { id: string; tipo: TipoTarea; texto: string; desde: number }
+
 declare module 'claude-code' {
   interface PluginState {
     brainhud: {
@@ -34,6 +40,8 @@ declare module 'claude-code' {
       /** Sube cada medio minuto para redibujar la cuenta atrás del caché. */
       tic: number
       estilo: Estilo
+      /** Las tareas en segundo plano que siguen corriendo, la más nueva al final. */
+      tareas: readonly Tarea[]
     }
   }
 }

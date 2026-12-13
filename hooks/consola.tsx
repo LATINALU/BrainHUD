@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import type { Ahora, Clase, Cuentas, Estilo, Lugar } from '../types'
+import type { Ahora, Clase, Cuentas, Estilo, Lugar, Tarea, TipoTarea } from '../types'
 import { archivo, clase, corto, describir, duracion, leerLugar, MENTE_LLENA, MINUTO, nivel, RECORDAR, texto, uso } from './consola/datos'
 import type { Uso } from './consola/datos'
 import { detectarEstilo, ICONO, tira } from './consola/estilo'
 import type { Segmento } from './consola/estilo'
+import { quitarTarea, sumarTarea, tareaLanzada, tareaTerminada, transcurrido } from './consola/tareas'
 
 // La consola de BrainHUD: viene con el plugin y está siempre. Todo se dibuja en la terminal y nada
 // va al modelo (cero tokens). Ideas de lo más usado por la comunidad (claude-hud, ccstatusline,
@@ -60,6 +61,18 @@ const avisado = atom({ plugin: 'brainhud', key: 'avisado' } as const, false)
 const lugar = atom({ plugin: 'brainhud', key: 'lugar' } as const, null as Lugar | null)
 const tic = atom({ plugin: 'brainhud', key: 'tic' } as const, 0)
 const estilo = atom({ plugin: 'brainhud', key: 'estilo' } as const, 'simple' as Estilo)
+const tareas = atom({ plugin: 'brainhud', key: 'tareas' } as const, [] as readonly Tarea[])
+
+/** Cada clase de tarea en segundo plano con su color y su ícono (powerline) o emoji (simple). */
+const TAREA: Record<TipoTarea, { color: string; icono: string; emoji: string }> = {
+  shell: { color: 'yellow', icono: ICONO.terminal, emoji: '⚙' },
+  agente: { color: 'blue', icono: ICONO.robot, emoji: '🤖' },
+  monitor: { color: 'cyan', icono: ICONO.ojo, emoji: '👁' },
+  flujo: { color: 'magenta', icono: ICONO.flujo, emoji: '🔀' },
+}
+/** Cuántas tareas se nombran a la derecha; el resto se cuenta como «+N». */
+const TAREAS_VISIBLES = 3
+const ANCHO_TAREAS = 110
 
 function cerebro(e: Estilo): string {
   return e === 'powerline' ? ICONO.cerebro : '🧠'
@@ -130,9 +143,48 @@ async function anotar(
     const l = await leerLugar($)
     await update($, lugar, () => l)
   }
+  if (!fallo) await anotarTarea($, herramienta, args, r)
   if (herramienta === RECORDAR && !fallo) {
     $.ui.toast(`${cerebro(await read($, estilo))} Guardado en la memoria universal de BrainHUD`)
   }
+}
+
+/** Una llamada que quedó corriendo en segundo plano se suma; TaskStop la quita. */
+async function anotarTarea($: EngineInterface, herramienta: string, args: Record<string, unknown>, r: ToolCallResult): Promise<void> {
+  if (herramienta === 'TaskStop') {
+    const id = texto(args.task_id) ?? texto(args.shell_id)
+    if (id !== undefined) await update($, tareas, l => quitarTarea(l ?? [], id))
+    return
+  }
+  const t = tareaLanzada(herramienta, args, r.result, Date.now())
+  if (t !== null) await update($, tareas, l => sumarTarea(l ?? [], t))
+}
+
+/** Las tareas en segundo plano, a la derecha de la segunda línea. */
+function bloqueTareas(Text: TextoUi, lista: readonly Tarea[], pw: boolean, ahora: number): JSX.Element | null {
+  if (lista.length === 0) return null
+  const vistas = lista.slice(-TAREAS_VISIBLES)
+  const resto = lista.length - vistas.length
+  if (pw) {
+    const s: Segmento[] = [
+      { fondo: 'gray', tinta: 'white', texto: `${ICONO.espera} ${lista.length}` },
+      ...vistas.map(t => ({ fondo: TAREA[t.tipo].color, tinta: 'black', texto: `${TAREA[t.tipo].icono} ${t.texto} ${transcurrido(t.desde, ahora)}` })),
+      ...(resto > 0 ? [{ fondo: 'gray', tinta: 'white', texto: `+${resto}` }] : []),
+    ]
+    return tira(Text, s)
+  }
+  return (
+    <Text>
+      <Text dimColor>⏳ {lista.length} en segundo plano: </Text>
+      {vistas.map((t, i) => (
+        <Text key={t.id} color={TAREA[t.tipo].color}>
+          {i > 0 ? <Text dimColor> · </Text> : null}
+          {TAREA[t.tipo].emoji} {t.texto} <Text dimColor>{transcurrido(t.desde, ahora)}</Text>
+        </Text>
+      ))}
+      {resto > 0 ? <Text dimColor> +{resto}</Text> : null}
+    </Text>
+  )
 }
 
 export const register: Register = on => {
@@ -182,6 +234,15 @@ export const register: Register = on => {
     return r
   })
 
+  // Una tarea en segundo plano avisa que terminó: sale de la consola. El aviso sigue igual al modelo.
+  on('session.receive', async ($, e, next) => {
+    if (e.origin.kind === 'task-notification') {
+      const id = tareaTerminada(e.text)
+      if (id !== null) await sinFallar(() => update($, tareas, l => quitarTarea(l ?? [], id)))
+    }
+    return next(e)
+  })
+
   // Al terminar un turno: si la mente se está llenando, se avisa una sola vez.
   on('turn.complete', async ($, e, next) => {
     const { mente } = await uso($)
@@ -226,13 +287,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
     if (e.props.maxRows < 1) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const [p, c, ya, ag, donde, est] = await Promise.all([
+    const [p, c, ya, ag, donde, est, enFondo] = await Promise.all([
       read($, pulsos),
       read($, cuentas),
       read($, ahora),
       read($, agentes),
       read($, lugar),
       read($, estilo),
+      read($, tareas),
     ])
     await read($, tic)
     const u = await uso($)
@@ -288,7 +350,17 @@ export const register: Register = on => {
         </Text>
       )
 
-    const segunda = pw ? tira(Text, tramos(u, ag, ya, ancho)) : lineaSimple(Text, u, ag, ya, ancho)
+    const izquierda = pw ? tira(Text, tramos(u, ag, ya, ancho)) : lineaSimple(Text, u, ag, ya, ancho)
+    const derecha = ancho >= ANCHO_TAREAS ? bloqueTareas(Text, enFondo, pw, Date.now()) : null
+    const segunda =
+      derecha === null ? (
+        izquierda
+      ) : (
+        <Box flexDirection="row" justifyContent="space-between" width={ancho}>
+          {izquierda}
+          {derecha}
+        </Box>
+      )
 
     return (
       <Box flexDirection="column">
