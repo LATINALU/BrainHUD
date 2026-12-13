@@ -19,6 +19,10 @@ export const ICONO = {
   reloj: '\u{F017}',
   semana: '\u{F073}',
   dinero: '\u{F155}',
+  terminal: '\u{F120}',
+  ojo: '\u{F06E}',
+  flujo: '\u{F0E8}',
+  espera: '\u{F252}',
 } as const
 
 const SEPARADOR = '\u{E0B0}'
