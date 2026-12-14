@@ -22,6 +22,18 @@ aprende (`recordar`) lo saben todos los demás.
 *La segunda captura usa un cerebro de demostración armado con 20 repositorios públicos de herramientas para agentes y
 sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
+## Novedades de la 0.7.8
+
+- **Bóveda de contexto con varias PCs: ya no se pisan entre ellas.** Cada PC recuerda cómo dejó cada archivo la última
+  vez que subió o bajó, y al subir decide archivo por archivo:
+  - si solo cambió en esta PC, se sube;
+  - si solo cambió en otra, no se pisa: se queda en el repo y se trae a esta PC;
+  - si cambió en las dos, los índices `MEMORY.md` se combinan sin perder ninguna entrada, y en el resto gana la
+    versión más nueva. Lo de esta PC que se reemplaza queda respaldado en `~/.brainhud/contexto-respaldo`.
+
+  Los cambios de saltos de línea o de espacios al final ya no cuentan como cambio. Lo que en esta PC tiene secretos
+  tapados o líneas excluidas no se trae, para no borrarlos aquí.
+
 ## Novedades de la 0.7.7
 
 - **Lanzador de terminal: acceso «BrainHUD» en el escritorio.** Al instalar las dependencias (`brainhud dependencias --instalar`) se crea un
@@ -500,6 +512,9 @@ brainhud contexto bajar TU-USUARIO/brainhud-context-vault    # en la PC nueva (n
 - **De varias PC al mismo repo.** Cada subida agrega y actualiza, no borra lo que otra PC aportó. Lo que pase a estar
   excluido sí se quita del repo en la siguiente subida, pero **sigue en el historial de git**. Para borrarlo del todo
   hay que reescribir el historial (`git filter-repo`) o crear la bóveda de nuevo.
+  - Cada PC anota en `~/.brainhud/contexto_base.json` cómo dejó cada archivo al subir o bajar. Así no pisa lo que
+    otra PC cambió después: lo deja en el repo y lo trae. Si cambió en las dos, los `MEMORY.md` se combinan y en el
+    resto gana el más nuevo; lo de esta PC que se reemplaza queda en `~/.brainhud/contexto-respaldo`.
 - **Errores de la subida automática:** se muestran arriba en `brainhud contexto ver`.
 - **Sin subida automática:** `"contexto": { "automatico": false }`. La memoria de Claude Code solo se lee si la
   diste en el permiso de BrainHUD.
