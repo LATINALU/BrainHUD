@@ -34,113 +34,54 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
   Los cambios de saltos de línea o de espacios al final ya no cuentan como cambio. Lo que en esta PC tiene secretos
   tapados o líneas excluidas no se trae, para no borrarlos aquí.
 
-## Novedades de la 0.7.7
+## Lo mejor de BrainHUD
 
-- **Lanzador de terminal: acceso «BrainHUD» en el escritorio.** Al instalar las dependencias (`brainhud dependencias --instalar`) se crea un
-  acceso directo que abre **Windows Terminal** con el perfil de BrainHUD: `cmd` con la Nerd Font, la paleta One Half
-  Dark y 150 columnas, para que la consola se vea completa (la consola clásica de `cmd` no dibuja el estilo
-  powerline).
-  - Si Windows Terminal ya está instalado, solo se le agrega el perfil, sin tocar tu configuración.
-  - Si no está (Windows LTSC, servidores), se baja la versión portable 1.25.3131.0 de Microsoft a
-    `~/.brainhud/terminal`, sin administrador. Antes de abrirla se comprueba su SHA-256: si no coincide, no se usa.
-- **Bóveda de contexto: tu contexto en un repo privado de GitHub** (`brainhud contexto`), para una PC nueva sin copiar el código ni el
-  índice. Sube:
-  - tus notas de memoria (de BrainHUD y de Claude Code);
-  - las fichas de tus proyectos y de los de terceros;
-  - tus skills propias.
+- **Tu cerebro también en otra máquina.** Hay dos formas:
+  - **Instalado al lado del agente** (Muse, una VM, un servidor): responde en local, en milisegundos, con todas las
+    herramientas, y no depende de que tu PC esté encendida. Se baja el `.zip` de su sistema, sin Rust. Ver
+    [Instalarlo directamente en la máquina del agente](#instalarlo-directamente-en-la-máquina-del-agente-muse-una-vm-un-servidor).
+  - **Conectado a tu PC** con `brainhud serve`, por tu red privada (Tailscale). Comparte solo los proyectos que
+    elijas, en solo lectura, con claves revocables al instante y los secretos tapados. Lo que el agente remoto quiere
+    `recordar` llega a tu bandeja (`brainhud bandeja`) para que lo apruebes. Ver [Acceso remoto](#acceso-remoto-un-agente-en-otra-máquina)
+    y [docs/REMOTO.md](docs/REMOTO.md).
+- **Tu contexto en todas tus PCs.** La [bóveda de contexto](#bóveda-de-contexto-otra-pc) guarda en un repo privado de
+  GitHub tus notas, las fichas de tus proyectos y tus skills propias. Una PC nueva lo baja sin copiar código. Cada
+  PC sube sola al cerrar la sesión, sin pisar lo que subieron las otras.
+- **La consola de Claude Code, con los colores de BrainHUD,** dibujada en la terminal y **sin gastar un solo token**:
+  - **proyecto y rama de git;**
+  - **mente:** cuánto contexto queda; cuando se llena, te sugiere un `/compact`;
+  - **límites** de 5 horas y semanal;
+  - **caché del prompt:** caliente, con los minutos que le quedan, o fría;
+  - **costo estimado** y qué se está haciendo ahora mismo;
+  - **neuronas:** cada acción enciende una con el color de su tipo (memoria magenta, leer cian, editar verde, shell
+    amarillo, agentes azul, fallos rojo);
+  - **tareas en segundo plano, a la derecha:** cada comando, agente, monitor o flujo que sigue corriendo, con su
+    color y el tiempo que lleva;
+  - **`/cerebro`:** resume la sesión (acciones, consultas a la memoria, recuerdos guardados y archivos editados).
 
-  La primera vez solo te muestra la lista exacta de lo que subiría y de lo que queda fuera. Desde que la aceptas, se
-  sube sola al cerrar cada sesión. Ver [Bóveda de contexto](#bóveda-de-contexto-otra-pc).
-
-## Novedades de la 0.7.6
-
-- **Tareas en segundo plano, a la derecha de la consola.** Cada comando, agente, monitor o flujo que sigue corriendo
-  aparece en su propio tramo, con el color de su tipo y el tiempo que lleva:
-  - comandos, amarillo;
-  - agentes, azul;
-  - monitores, cian;
-  - flujos, magenta.
-
-  Entra cuando la herramienta pasa a segundo plano y sale en cuanto llega su aviso de fin o se detiene. Se ven las 3
-  más recientes; el resto se cuenta como «+N». Como toda la consola, no gasta tokens.
-- **Primeras pruebas del plugin.** `claude plugin test .` comprueba qué llamadas dejan una tarea, el aviso de fin, el
-  tope de la lista y el tiempo que se muestra.
+  El estilo powerline sale en terminales modernas; en la consola clásica, un estilo simple
+  (`BRAINHUD_CONSOLA=powerline|simple` lo fuerza). La fuente JetBrains Mono Nerd Font (OFL) viene dentro del binario y
+  se instala sola para tu usuario. En Windows, `brainhud dependencias --instalar` crea en el escritorio el acceso
+  **«BrainHUD»**, que abre Windows Terminal con la consola completa. Si no tienes Windows Terminal, baja la versión
+  portable de Microsoft y comprueba su SHA-256.
 
   ![La consola de BrainHUD en estilo powerline: arriba el cerebro, las neuronas de colores, la leyenda, el proyecto y la rama; abajo la mente al 41 %, los límites de 5 h y 7 días, la caché caliente, el costo y la acción en curso, y a la derecha tres tareas en segundo plano con su tiempo](docs/img/consola-powerline.png)
 
   ![La misma consola en estilo simple, para la consola clásica: texto con color y emojis en lugar de tramos, con dos tareas en segundo plano a la derecha](docs/img/consola-simple.png)
 
-  *Reproducción de la consola con datos de demostración, dibujada con la fuente que trae BrainHUD y la paleta One
-  Half Dark; en tu terminal se ve con tus colores y tus datos.*
-
-## Novedades de la 0.7.5
-
-- **Gran mejora: BrainHUD instalado directamente en Muse.** Además de conectarse a tu PC por la red, ahora puedes
-  instalar BrainHUD en la misma máquina donde trabaja Muse (o cualquier agente en una VM o servidor). Ya funciona así
-  con Muse, instalado en su PC interna. Es aún más eficiente:
-  - **Responde en local, en milisegundos.** El servidor MCP corre al lado del agente (`brainhud mcp`, por stdio), sin
-    viajes por la red.
-  - **No depende de tu PC.** Ni de que esté encendida ni de Tailscale: Muse tiene su propio cerebro con sus proyectos.
-  - **Todas las herramientas.** También `recordar` directo, sin pasar por la bandeja de revisión del acceso remoto.
-  - **Sin Rust.** Se baja el `.zip` de Linux, macOS o Windows de [Releases](https://github.com/TheosKek/BrainHUD/releases);
-    la instalación limpia en Linux se prueba en cada versión.
-
-  Paso a paso en [Instalarlo directamente en la máquina del agente](#instalarlo-directamente-en-la-máquina-del-agente-muse-una-vm-un-servidor).
-- **Conexión con Muse y con cualquier agente en otra máquina.** `brainhud serve` publica tu cerebro por MCP sobre HTTP
-  para un agente que vive en otra computadora o VM, como Muse, por tu red privada (Tailscale). Solo comparte los
-  proyectos que elijas, en solo lectura, con claves revocables al instante y los secretos tapados. Lo que el agente
-  remoto quiere `recordar` llega a tu bandeja para que lo apruebes. Paso a paso en [docs/REMOTO.md](docs/REMOTO.md) y
-  en [Acceso remoto](#acceso-remoto-un-agente-en-otra-máquina).
-- **La consola de Claude Code, con los colores de BrainHUD.** El plugin trae su propia barra de estado, dibujada en la
-  terminal y **sin gastar un solo token**:
-  - **Proyecto y rama de git.**
-  - **Mente:** cuánto contexto queda. Cuando se llena, te sugiere un `/compact`.
-  - **Límites:** de 5 horas y semanal.
-  - **Caché del prompt:** caliente, con los minutos que le quedan, o fría.
-  - **Costo estimado y agentes trabajando.**
-  - **Qué se está haciendo ahora mismo.**
-  - **Las neuronas:** cada acción enciende una con el color de su tipo:
-    - memoria, magenta;
-    - leer, cian;
-    - editar, verde;
-    - shell, amarillo;
-    - agentes, azul;
-    - fallos, rojo.
-  - **El indicador de trabajo** lleva el cerebro 🧠 y dice si está pensando, escribiendo o trabajando.
-  - **`/cerebro`** resume la sesión: acciones, consultas a la memoria, recuerdos guardados y archivos editados.
-  - **Estilo powerline** de tramos de color en terminales modernas con Nerd Font; estilo simple en la consola clásica.
-    `BRAINHUD_CONSOLA=powerline|simple` lo fuerza.
-- **Nerd Font incluida.** JetBrains Mono Nerd Font (licencia OFL) viene dentro del binario. Si falta, BrainHUD la
-  instala para tu usuario, sin administrador ni internet, y en Windows queda lista sin reiniciar.
-- **Catálogo de arquitecturas.** Trae las 17 arquitecturas más usadas y te recomienda la adecuada para tu proyecto.
-  `aplicar` crea las capas, las reglas del guardián y `ARQUITECTURA.md` sin pisar nunca un archivo que ya exista. Ver
-  [Catálogo de arquitecturas](#catálogo-de-arquitecturas).
-- **Respaldos de tu cerebro.** `brainhud respaldo crear | lista | verificar | restaurar | podar` respalda la memoria, la
-  config y lo aprendido. Cada archivo lleva su huella SHA-256 y restaurar ensaya antes de tocar nada. El respaldo es
-  automático una vez al día: se guardan 7 diarios y 4 semanales, y los manuales no se borran nunca.
-- **Dependencias a la vista.** Al iniciar, revisa también Git, Node.js y Python, y lo que falta te lo muestra en
-  pantalla, no solo al agente.
+  *Reproducción de la consola con datos de demostración; en tu terminal se ve con tus colores y tus datos.*
+- **La arquitectura correcta desde el principio.** El [catálogo](#catálogo-de-arquitecturas) trae las 17 arquitecturas
+  más usadas y te recomienda la adecuada. `aplicar` crea las capas, las reglas del [guardián](#guardián-de-arquitectura)
+  y `ARQUITECTURA.md`, sin pisar nunca un archivo que ya exista.
+- **Respaldos de tu cerebro.** `brainhud respaldo` guarda la memoria, la config y lo aprendido, cada archivo con su
+  huella SHA-256. Al restaurar, primero hace un ensayo antes de tocar nada. El respaldo es automático una vez al día:
+  se guardan 7 diarios y 4 semanales, y los manuales no se borran nunca.
 - **Sin revisiones caras a escondidas.** La regla del núcleo pide al agente que no lance revisores de código por su
-  cuenta. Verifica él mismo y te pregunta una vez, antes del commit, si quieres una revisión experta.
-- **Más estable.** Más pila para los hilos de indexado, lo que evita caídas de `serve` en repositorios grandes.
-  Permisos correctos con configs viejas y escritura atómica de la configuración.
-
-## Novedades de la 0.7.1
-
-- **Acceso remoto (`brainhud serve`).** El MCP de siempre, ahora por HTTP para un agente en otra máquina: índice
-  aparte solo con los proyectos que compartes (lo demás ni existe para el servidor), claves con huella SHA-256
-  revocables al instante, secretos fuera (archivos `.env`/llaves y tokens tapados en el texto), límite de pedidos y
-  auditoría sin contenido. Guía paso a paso en [docs/REMOTO.md](docs/REMOTO.md).
-- **Notas desde agentes remotos con tu visto bueno.** Lo que un agente remoto quiere `recordar` llega a una bandeja
-  (`brainhud bandeja`): tú lo apruebas o lo rechazas, ves si ya tenías algo parecido y queda firmado con su origen.
-- **Binarios listos para Windows, macOS (Apple Silicon e Intel) y Linux** en
-  [Releases](https://github.com/TheosKek/BrainHUD/releases), con `SHA256SUMS.txt`. Cada release se prueba instalándola
-  en un Linux limpio, sin Rust: bajar, iniciar, indexar y buscar en español.
-- **Menos ruido en el contexto.** Las fichas que BrainHUD escribe solo de cada proyecto ya no salen como «parecidas» a
-  todo y en `sobre` piden de verdad hablar del tema.
-- **Lenguaje correcto de cada proyecto.** Sale de sus archivos de código reales: un `package.json` de herramientas ya
-  no hace pasar por JavaScript a un proyecto Python.
-- **Arranque más claro.** `brainhud estado` dice qué hacer si el índice sigue vacío tras `iniciar`.
+  cuenta: verifica él mismo y te pregunta una vez, antes del commit, si quieres una revisión experta.
+- **Listo en cualquier sistema.** Hay binarios para Windows, macOS (Apple Silicon e Intel) y Linux en
+  [Releases](https://github.com/TheosKek/BrainHUD/releases), con `SHA256SUMS.txt`. Cada versión se prueba instalándola
+  en un Linux limpio, sin Rust. Al iniciar, te muestra en pantalla qué le falta (Git, Node.js, Python, plugins) y lo
+  instala con tu permiso.
 
 ## Empezar
 
@@ -263,7 +204,7 @@ que la misma regla parte y raíza al indexar y al buscar.
 Con Claude Code se instala como plugin (abajo); con cualquier otro agente, baja o compila el binario y corre `brainhud iniciar` y `brainhud instalar`.
 
 **Con una versión publicada (sin Rust).** Baja de [Releases](https://github.com/TheosKek/BrainHUD/releases) el `.zip`
-de tu sistema (`windows-x64`, `macos-arm64`, `macos-x64`, `linux-x64`; las versiones con binarios empiezan en la 0.7.1),
+de tu sistema (`windows-x64`, `macos-arm64`, `macos-x64`, `linux-x64`),
 comprueba su huella con `sha256sum -c SHA256SUMS.txt` (en Windows: `Get-FileHash`), descomprímelo donde quieras dejarlo
 y regístralo:
 
