@@ -82,7 +82,7 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
     viajes por la red.
   - **No depende de tu PC.** Ni de que esté encendida ni de Tailscale: Muse tiene su propio cerebro con sus proyectos.
   - **Todas las herramientas.** También `recordar` directo, sin pasar por la bandeja de revisión del acceso remoto.
-  - **Sin Rust.** Se baja el `.zip` de Linux, macOS o Windows de [Releases](https://github.com/LATINALU/BrainHUD/releases);
+  - **Sin Rust.** Se baja el `.zip` de Linux, macOS o Windows de [Releases](https://github.com/TheosKek/BrainHUD/releases);
     la instalación limpia en Linux se prueba en cada versión.
 
   Paso a paso en [Instalarlo directamente en la máquina del agente](#instalarlo-directamente-en-la-máquina-del-agente-muse-una-vm-un-servidor).
@@ -134,7 +134,7 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 - **Notas desde agentes remotos con tu visto bueno.** Lo que un agente remoto quiere `recordar` llega a una bandeja
   (`brainhud bandeja`): tú lo apruebas o lo rechazas, ves si ya tenías algo parecido y queda firmado con su origen.
 - **Binarios listos para Windows, macOS (Apple Silicon e Intel) y Linux** en
-  [Releases](https://github.com/LATINALU/BrainHUD/releases), con `SHA256SUMS.txt`. Cada release se prueba instalándola
+  [Releases](https://github.com/TheosKek/BrainHUD/releases), con `SHA256SUMS.txt`. Cada release se prueba instalándola
   en un Linux limpio, sin Rust: bajar, iniciar, indexar y buscar en español.
 - **Menos ruido en el contexto.** Las fichas que BrainHUD escribe solo de cada proyecto ya no salen como «parecidas» a
   todo y en `sobre` piden de verdad hablar del tema.
@@ -144,7 +144,7 @@ sesiones simuladas; tu cerebro se ve igual, con tus proyectos.*
 
 ## Empezar
 
-**Sin Rust:** baja el `.zip` de tu sistema desde [Releases](https://github.com/LATINALU/BrainHUD/releases), ábrelo y
+**Sin Rust:** baja el `.zip` de tu sistema desde [Releases](https://github.com/TheosKek/BrainHUD/releases), ábrelo y
 usa `bin/brainhud` (en Windows, `bin\brainhud.exe`). **Con Claude Code:** instálalo como plugin (ver [Instalar](#instalar)).
 
 ```
@@ -262,7 +262,7 @@ que la misma regla parte y raíza al indexar y al buscar.
 
 Con Claude Code se instala como plugin (abajo); con cualquier otro agente, baja o compila el binario y corre `brainhud iniciar` y `brainhud instalar`.
 
-**Con una versión publicada (sin Rust).** Baja de [Releases](https://github.com/LATINALU/BrainHUD/releases) el `.zip`
+**Con una versión publicada (sin Rust).** Baja de [Releases](https://github.com/TheosKek/BrainHUD/releases) el `.zip`
 de tu sistema (`windows-x64`, `macos-arm64`, `macos-x64`, `linux-x64`; las versiones con binarios empiezan en la 0.7.1),
 comprueba su huella con `sha256sum -c SHA256SUMS.txt` (en Windows: `Get-FileHash`), descomprímelo donde quieras dejarlo
 y regístralo:
@@ -466,8 +466,8 @@ cuando quieres compartir **tus** proyectos con él.
 
 ```
 # en la máquina del agente (ejemplo Linux; usa el .zip de tu sistema)
-curl -LO https://github.com/LATINALU/BrainHUD/releases/latest/download/brainhud-linux-x64.zip
-curl -LO https://github.com/LATINALU/BrainHUD/releases/latest/download/SHA256SUMS.txt
+curl -LO https://github.com/TheosKek/BrainHUD/releases/latest/download/brainhud-linux-x64.zip
+curl -LO https://github.com/TheosKek/BrainHUD/releases/latest/download/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 unzip brainhud-linux-x64.zip
 ./brainhud/bin/brainhud iniciar --carpeta ~/proyectos   # qué puede leer, sin preguntas
