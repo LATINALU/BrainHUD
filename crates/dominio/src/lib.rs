@@ -31,6 +31,7 @@ pub mod remoto;
 pub mod respaldo;
 pub mod salud;
 pub mod simbolo;
+pub mod sincronia;
 pub mod texto;
 
 pub use errores::{ErrorDominio, Resultado};

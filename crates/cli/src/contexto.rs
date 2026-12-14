@@ -10,12 +10,16 @@
 //! - `bajar <dueño/repo>`: en una PC nueva, trae el contexto a su lugar sin pisar lo que ya haya.
 //! - `crear <dueño/repo>`: crea el repo privado con `gh` y lo anota en la config.
 //!
+//! Con varias PCs, la subida decide archivo por archivo con la base (lo último que esta PC
+//! sincronizó): no pisa lo que otra PC cambió y esta no vio; lo trae. Si cambiaron las dos, los
+//! índices se combinan y el resto lo gana el más nuevo ([`brainhud_dominio::sincronia`]).
+//!
 //! Nunca se sube a un repo que no sea privado. Lo que decide qué viaja está en el dominio
 //! ([`brainhud_dominio::contexto`]). La subida es aditiva: lo que se borró en esta PC sigue en el
 //! repo (otra PC pudo aportarlo), salvo lo que ahora cae en la lista de exclusión o es un secreto,
 //! que se quita del repo. Quitarlo del repo **no** lo borra de su historial de git.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use brainhud_dominio::contexto::{origen_de, planear, readme, Candidato, Origen, Plan};
 use brainhud_dominio::remoto::Redactor;
+use brainhud_dominio::sincronia::{canonico, decidir, huella, Decision, Version};
 use brainhud_infraestructura::config::carpeta_claude;
 use brainhud_infraestructura::permiso::memorias_claude;
 
@@ -47,6 +52,10 @@ const SKILLS_AJENAS: &[&str] = &["synced"];
 const RUTAS_GIT: &[&str] = &["memoria", "skills", "README.md"];
 /// Intentos de subida si otra PC subió en medio.
 const INTENTOS: usize = 2;
+/// Huella de cada archivo tal como quedó en el repo la última vez que esta PC sincronizó.
+const BASE: &str = "contexto_base.json";
+/// Lo de esta PC que se reemplazó al traer algo más nuevo del repo.
+const RESPALDOS: &str = "contexto-respaldo";
 
 fn es_texto(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| TEXTO.contains(&e.to_ascii_lowercase().as_str()))
@@ -336,30 +345,178 @@ pub fn subir(app: &mut App, si: bool) -> Result<String> {
     };
     let mut ultimo = None;
     for _ in 0..INTENTOS {
+        // El plan se rehace en cada intento: el anterior pudo traer a esta PC lo de otra.
+        let plan = self::plan(app);
         let clon = al_dia(app, &repo)?;
-        for a in &plan.archivos {
-            escribir(&clon, &a.destino, &a.contenido)?;
-        }
+        let cuenta = sincronizar(app, &clon, &plan)?;
         escribir(&clon, "README.md", &readme(&plan))?;
         let quitados = limpiar_clon(app, &clon)?;
         correr(git(&clon).arg("add").arg("-A").arg("--").args(RUTAS_GIT.iter().filter(|r| clon.join(r).exists())), "git add")?;
         if correr(git(&clon).args(["diff", "--cached", "--name-only"]), "git diff")?.trim().is_empty() {
+            anotar_base(app, &clon, plan.archivos.iter().map(|a| a.destino.as_str()))?;
             let _ = fs::remove_file(app.datos.join(ERROR));
-            return Ok(format!("bóveda al día en {repo} ({} archivo(s), nada nuevo)", plan.archivos.len()));
+            return Ok(format!("bóveda al día en {repo} ({} archivo(s), nada que subir{})", plan.archivos.len(), cuenta.resumen()));
         }
         let mensaje = format!("chore: sincronizar contexto ({} archivo(s))", plan.archivos.len());
         correr(git(&clon).args(["commit", "-q", "-m", &mensaje]), "git commit")?;
         match correr(git(&clon).args(["push", "-q", "-u", "origin", "HEAD"]), "subir la bóveda de contexto") {
             Ok(_) => {
+                anotar_base(app, &clon, plan.archivos.iter().map(|a| a.destino.as_str()))?;
                 let _ = fs::remove_file(app.datos.join(ERROR));
                 let extra = if quitados > 0 { format!("; se quitaron {quitados} del repo (siguen en su historial de git)") } else { String::new() };
-                return Ok(format!("contexto subido a {repo}: {} archivo(s), {} fuera o recortados{extra}", plan.archivos.len(), plan.excluidos.len()));
+                return Ok(format!("contexto subido a {repo}: {} archivo(s), {} fuera o recortados{}{extra}", plan.archivos.len(), plan.excluidos.len(), cuenta.resumen()));
             }
-            // Otra PC subió en medio: se trae lo suyo y se vuelve a escribir encima.
+            // Otra PC subió en medio: se trae lo suyo y se vuelve a decidir archivo por archivo.
             Err(e) => ultimo = Some(e),
         }
     }
     Err(ultimo.unwrap_or_else(|| anyhow::anyhow!("no se pudo subir la bóveda")))
+}
+
+/// Huellas de cada archivo tal como quedó en el repo la última vez que esta PC sincronizó.
+type Base = BTreeMap<String, String>;
+
+fn leer_base(datos: &Path) -> Base {
+    fs::read_to_string(datos.join(BASE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Anota como base lo que hay ahora en el clon para esos destinos.
+fn anotar_base<'a>(app: &App, clon: &Path, destinos: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut base = leer_base(&app.datos);
+    for d in destinos {
+        if let Ok(t) = fs::read_to_string(clon.join(d)) {
+            base.insert(d.to_string(), huella(&t));
+        }
+    }
+    let json = serde_json::to_string_pretty(&base).context("preparar la base de la bóveda")?;
+    brainhud_infraestructura::disco::escribir_atomico(&app.datos.join(BASE), json.as_bytes()).context("guardar la base de la bóveda")
+}
+
+/// Cuándo cambió por última vez cada archivo del repo (segundos Unix), con un solo `git log`.
+fn fechas_repo(clon: &Path) -> HashMap<String, u64> {
+    let mut fechas = HashMap::new();
+    let Ok(salida) = correr(git(clon).args(["-c", "core.quotepath=off", "log", "--format=@%ct", "--name-only"]), "git log") else {
+        return fechas;
+    };
+    let mut ahora = 0;
+    for l in salida.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match l.strip_prefix('@').and_then(|n| n.parse().ok()) {
+            Some(t) => ahora = t,
+            None => {
+                fechas.entry(l.to_string()).or_insert(ahora);
+            }
+        }
+    }
+    fechas
+}
+
+fn fecha_de(p: &Path) -> u64 {
+    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
+}
+
+/// Qué pasó con cada archivo en una subida.
+#[derive(Default)]
+struct Cuenta {
+    traidos: usize,
+    combinados: usize,
+    gano_local: usize,
+    gano_repo: usize,
+    sin_traer: usize,
+    respaldo: Option<PathBuf>,
+}
+
+impl Cuenta {
+    fn resumen(&self) -> String {
+        let mut partes = Vec::new();
+        if self.traidos > 0 {
+            partes.push(format!("{} más nuevo(s) de otra PC se dejaron y se trajeron aquí", self.traidos));
+        }
+        if self.combinados > 0 {
+            partes.push(format!("{} índice(s) combinados", self.combinados));
+        }
+        if self.gano_local > 0 {
+            partes.push(format!("{} cambiados en las dos: ganó lo de esta PC, más nuevo (lo otro sigue en el historial de git)", self.gano_local));
+        }
+        if self.gano_repo > 0 {
+            partes.push(format!("{} cambiados en las dos: ganó el repo, más nuevo", self.gano_repo));
+        }
+        if self.sin_traer > 0 {
+            partes.push(format!("{} del repo no se trajeron porque aquí tienen secretos o líneas excluidas", self.sin_traer));
+        }
+        if let Some(r) = &self.respaldo {
+            partes.push(format!("lo reemplazado de esta PC quedó en {}", r.display()));
+        }
+        partes.iter().map(|p| format!("; {p}")).collect()
+    }
+}
+
+/// Escribe en el clon lo que toca subir y trae a esta PC lo que el repo tiene más nuevo. Nunca
+/// pisa en el repo un cambio de otra PC que esta no haya visto (ver [`brainhud_dominio::sincronia`]).
+fn sincronizar(app: &App, clon: &Path, plan: &Plan) -> Result<Cuenta> {
+    let base = leer_base(&app.datos);
+    let fechas = fechas_repo(clon);
+    let mut cuenta = Cuenta::default();
+    for a in &plan.archivos {
+        let en_repo = fs::read_to_string(clon.join(&a.destino)).ok();
+        let local = local_de(app, &a.destino);
+        let version_local = Version { texto: &a.contenido, fecha: local.as_deref().map_or(0, fecha_de) };
+        let version_repo = en_repo.as_deref().map(|t| Version { texto: t, fecha: fechas.get(&a.destino).copied().unwrap_or(0) });
+        match decidir(&a.destino, version_local, version_repo, base.get(&a.destino).map(String::as_str)) {
+            Decision::Igual => {}
+            Decision::Subir => escribir(clon, &a.destino, &a.contenido)?,
+            Decision::GanaLocal => {
+                escribir(clon, &a.destino, &a.contenido)?;
+                cuenta.gano_local += 1;
+            }
+            Decision::Traer => {
+                let traido = traer(app, &mut cuenta, &a.destino, en_repo.as_deref().unwrap_or_default(), &a.contenido, false)?;
+                cuenta.traidos += usize::from(traido);
+            }
+            Decision::GanaRepo => {
+                traer(app, &mut cuenta, &a.destino, en_repo.as_deref().unwrap_or_default(), &a.contenido, true)?;
+                cuenta.gano_repo += 1;
+            }
+            Decision::Combinar(texto) => {
+                escribir(clon, &a.destino, &texto)?;
+                traer(app, &mut cuenta, &a.destino, &texto, &a.contenido, true)?;
+                cuenta.combinados += 1;
+            }
+        }
+    }
+    Ok(cuenta)
+}
+
+/// El archivo de esta PC que corresponde a un destino del repo, si es una ruta segura.
+fn local_de(app: &App, destino: &str) -> Option<PathBuf> {
+    let (origen, rel) = origen_de(destino)?;
+    let (ruta, base) = lugar(app, &origen, &rel);
+    (ruta.starts_with(&base) && sin_enlaces(&base, &ruta)).then_some(ruta)
+}
+
+/// Pone en esta PC el texto del repo. Solo si lo local es exactamente lo que se iba a subir: si se
+/// le taparon secretos o se le quitaron líneas excluidas, traerlo los borraría de aquí, y se deja.
+/// Con `respaldar`, guarda antes lo local en la carpeta de respaldos. Devuelve si lo trajo.
+fn traer(app: &App, cuenta: &mut Cuenta, destino: &str, texto: &str, planeado: &str, respaldar: bool) -> Result<bool> {
+    let Some(ruta) = local_de(app, destino) else { return Ok(false) };
+    let actual = fs::read_to_string(&ruta).unwrap_or_default();
+    if canonico(&actual) != canonico(planeado) {
+        cuenta.sin_traer += 1;
+        return Ok(false);
+    }
+    if canonico(&actual) == canonico(texto) {
+        return Ok(true);
+    }
+    if respaldar {
+        let carpeta = cuenta.respaldo.get_or_insert_with(|| app.datos.join(RESPALDOS).join(fecha_de_hoy())).clone();
+        brainhud_infraestructura::disco::escribir_atomico(&carpeta.join(destino), actual.as_bytes()).with_context(|| format!("respaldar {}", ruta.display()))?;
+    }
+    brainhud_infraestructura::disco::escribir_atomico(&ruta, texto.as_bytes()).with_context(|| format!("traer {}", ruta.display()))?;
+    Ok(true)
+}
+
+/// Nombre de carpeta para los respaldos de esta subida (segundos Unix: ordena solo).
+fn fecha_de_hoy() -> String {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()).to_string()
 }
 
 /// Dónde va en esta PC un archivo del repo, y la carpeta de la que no puede salir.
@@ -396,6 +553,7 @@ pub fn bajar(app: &mut App, repo: &str, pisar: bool) -> Result<String> {
     };
     let clon = al_dia(app, repo)?;
     let (mut nuevos, mut pisados, mut dejados, mut rechazados) = (0, 0, 0, 0);
+    let mut iguales = Vec::new();
     for (rel, p) in archivos(&clon) {
         let Some((origen, dentro)) = origen_de(&rel) else { continue };
         let (destino, base) = lugar(app, &origen, &dentro);
@@ -405,7 +563,10 @@ pub fn bajar(app: &mut App, repo: &str, pisar: bool) -> Result<String> {
         }
         let contenido = fs::read(&p).with_context(|| format!("leer {rel}"))?;
         match fs::read(&destino) {
-            Ok(actual) if actual == contenido => continue,
+            Ok(actual) if actual == contenido => {
+                iguales.push(rel);
+                continue;
+            }
             Ok(_) if !pisar => {
                 dejados += 1;
                 continue;
@@ -414,7 +575,9 @@ pub fn bajar(app: &mut App, repo: &str, pisar: bool) -> Result<String> {
             Err(_) => nuevos += 1,
         }
         brainhud_infraestructura::disco::escribir_atomico(&destino, &contenido).with_context(|| format!("escribir {}", destino.display()))?;
+        iguales.push(rel);
     }
+    anotar_base(app, &clon, iguales.iter().map(String::as_str))?;
     if app.config.contexto.repo.as_deref() != Some(repo) {
         app.config.contexto.repo = Some(repo.to_string());
         app.config.contexto.confirmado = false;
