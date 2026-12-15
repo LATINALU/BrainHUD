@@ -184,7 +184,8 @@ const SINONIMOS: &[&[&str]] = &[
     &["aleatorio", "random", "azar", "rng"],
     &["imprimir", "print", "impresora", "printer"],
     &["boton", "button"],
-    &["pantalla", "screen", "vista", "view", "page", "pagina"],
+    // Sin «page»: su raíz («pag») es la de «pago».
+    &["pantalla", "screen", "vista", "view", "pagina"],
     &["ventana", "window", "dialogo", "dialog", "modal"],
     &["grafica", "chart", "graph", "grafico"],
     &["jugador", "player"],
@@ -240,6 +241,26 @@ const SINONIMOS: &[&[&str]] = &[
     &["memoria", "memory", "cache"],
     &["hilo", "thread", "concurrencia", "concurrency"],
     &["render", "renderizar", "dibujar", "draw"],
+    // Oficio de programar: el vocabulario de las skills, comandos y agentes de ECC (en inglés).
+    &["revisar", "revision", "revisor", "review", "reviewer", "auditar", "auditoria", "audit"],
+    &["seguridad", "seguro", "security", "secure", "vulnerabilidad", "vulnerability"],
+    &["patron", "patrones", "pattern", "patterns"],
+    &["diseno", "disenar", "design"],
+    &["arquitectura", "architecture", "architect"],
+    &["refactorizar", "refactor", "refactoring", "limpieza", "cleanup"],
+    // Sin «rendimiento»: su raíz («rend») es la de «render» y mezclaría los dos grupos.
+    &["performance", "optimizar", "optimize", "optimization"],
+    &["desplegar", "despliegue", "deploy", "deployment"],
+    &["documentacion", "documentation", "docs"],
+    &["compilar", "compilacion", "build", "construir"],
+    &["codigo", "code"],
+    &["depurar", "debug", "debugging", "bug"],
+    &["planear", "plan", "planificar", "planner"],
+    &["cobertura", "coverage"],
+    &["accesibilidad", "accessibility", "a11y"],
+    &["dependencia", "dependency"],
+    &["migracion", "migration"],
+    &["agente", "agent", "subagente", "subagent"],
 ];
 
 /// Para cada raíz, las raíces equivalentes en el otro idioma.
@@ -533,6 +554,29 @@ mod pruebas {
         assert!((cobertura(&c, &idx) - 0.7).abs() < 1e-9, "solo por sinónimos");
         let idx = indexable("fn guardar_partida()");
         assert!((cobertura(&c, &idx) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn el_oficio_en_espanol_llega_a_las_skills_en_ingles() {
+        let c = expandir("revisión de seguridad");
+        let idx = indexable("security-review: Security review checklist and patterns");
+        assert!(cobertura(&c, &idx) >= 0.5, "{}", cobertura(&c, &idx));
+        let c = expandir("patrones de rust");
+        assert!(cobertura(&c, &indexable("rust-patterns: Idiomatic Rust patterns")) >= 0.5);
+    }
+
+    #[test]
+    fn ninguna_raiz_en_dos_grupos_de_sinonimos() {
+        let mut dueno: BTreeMap<String, usize> = BTreeMap::new();
+        for (i, grupo) in SINONIMOS.iter().enumerate() {
+            for p in *grupo {
+                let r = raiz(&plegar_texto(p));
+                if let Some(&j) = dueno.get(&r) {
+                    assert_eq!(i, j, "«{p}» (raíz «{r}») está en dos grupos: {:?} y {:?}", SINONIMOS[j], grupo);
+                }
+                dueno.insert(r, i);
+            }
+        }
     }
 
     #[test]

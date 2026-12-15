@@ -85,25 +85,10 @@ impl InspectorDisco {
     }
 
     fn plugins(&self) -> std::collections::BTreeMap<String, PluginVisto> {
-        let leer = |p: PathBuf| -> serde_json::Value {
-            fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
-        };
-        let instalados = leer(self.claude.join("plugins").join("installed_plugins.json"));
-        let ajustes = leer(self.claude.join("settings.json"));
-        let mut out = std::collections::BTreeMap::new();
-        if let Some(m) = instalados.get("plugins").and_then(|v| v.as_object()) {
-            for (id, lista) in m {
-                // Una entrada por scope; vale la primera con carpeta.
-                let ruta = lista
-                    .as_array()
-                    .and_then(|l| l.iter().find_map(|e| e.get("installPath").and_then(|r| r.as_str())))
-                    .unwrap_or_default();
-                // Instalado y sin `false` en enabledPlugins = habilitado.
-                let habilitado = ajustes.pointer(&format!("/enabledPlugins/{}", id.replace('~', "~0").replace('/', "~1"))) != Some(&serde_json::Value::Bool(false));
-                out.insert(id.clone(), PluginVisto { habilitado, ruta: ruta.to_string() });
-            }
-        }
-        out
+        crate::plugins::instalados(&self.claude)
+            .into_iter()
+            .map(|(id, p)| (id, PluginVisto { habilitado: p.habilitado, ruta: p.ruta }))
+            .collect()
     }
 
     /// Versión de Python y módulos importables, con un solo proceso (el primer intérprete que responda).

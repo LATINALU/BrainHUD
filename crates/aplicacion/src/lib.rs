@@ -7,6 +7,7 @@ pub mod codigo;
 pub mod costos;
 pub mod dependencias;
 pub mod grafo;
+pub mod habilidades;
 pub mod indexar;
 pub mod lectura;
 pub mod mapa;

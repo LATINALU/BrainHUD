@@ -12,6 +12,7 @@ pub mod tipografia;
 pub mod git;
 pub mod patrones;
 pub mod permiso;
+pub mod plugins;
 pub mod rachas;
 pub mod remoto;
 pub mod respaldo;

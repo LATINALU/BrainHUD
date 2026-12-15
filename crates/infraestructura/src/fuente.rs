@@ -449,12 +449,18 @@ impl FuenteConocimiento for FuenteDisco {
     fn habilidades(&self) -> Resultado<Vec<Habilidad>> {
         let mut out = Vec::new();
         let claude = &self.claude;
-        // Sin permiso, solo las skills propias de BrainHUD.
-        let mut carpetas: Vec<(PathBuf, String, usize)> = if self.config.permiso().concedido {
-            vec![(claude.join("skills"), "usuario".into(), 4), (claude.join("plugins").join("cache"), "plugin".into(), 7)]
-        } else {
-            Vec::new()
-        };
+        let concedido = self.config.permiso().concedido;
+        // Los plugins, por lo que Claude Code dejó instalado (ver `crate::plugins`). Sin esa lista, la
+        // caché a la antigua, sin copias espejo ni traducciones.
+        let mut carpetas: Vec<(PathBuf, String, usize)> = Vec::new();
+        if concedido {
+            carpetas.push((claude.join("skills"), "usuario".into(), 4));
+            let de_plugins = crate::plugins::habilidades(claude);
+            if de_plugins.is_empty() {
+                carpetas.push((claude.join("plugins").join("cache"), "plugin".into(), 7));
+            }
+            out.extend(de_plugins);
+        }
         if let Some(b) = &self.skills_brainhud {
             carpetas.push((b.clone(), "brainhud".into(), 2));
         }
@@ -469,7 +475,7 @@ impl FuenteConocimiento for FuenteDisco {
                 continue;
             }
             for e in WalkBuilder::new(&carpeta).max_depth(Some(prof)).hidden(false).build().flatten() {
-                if e.file_name() != "SKILL.md" {
+                if e.file_name() != "SKILL.md" || (origen == "plugin" && copia_espejo(e.path())) {
                     continue;
                 }
                 let Ok(texto) = fs::read_to_string(e.path()) else { continue };
@@ -486,10 +492,32 @@ impl FuenteConocimiento for FuenteDisco {
                 });
             }
         }
+        // Una skill, un comando y un agente pueden llamarse igual (`code-review`): la clase cuenta.
         let mut vistas = HashSet::new();
-        out.retain(|h| vistas.insert((h.origen.clone(), h.nombre.clone())));
+        out.retain(|h| vistas.insert((h.origen.clone(), h.nombre.clone(), clase_por_descripcion(&h.descripcion))));
         Ok(out)
     }
+}
+
+/// `Comando …`, `Agente …` o skill, según cómo `crate::plugins` marcó la descripción.
+fn clase_por_descripcion(d: &str) -> u8 {
+    if d.starts_with("Comando /") {
+        1
+    } else if d.starts_with("Agente ") {
+        2
+    } else {
+        0
+    }
+}
+
+/// Dentro de la carpeta de una versión (`cache/<mercado>/<plugin>/<versión>/…`), una copia que no es
+/// la que usa Claude: carpetas ocultas (`.agents`, `.kiro`, `.cursor`…) o traducciones en `docs/`.
+fn copia_espejo(ruta: &Path) -> bool {
+    let partes: Vec<String> = ruta.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    let Some(i) = partes.iter().position(|p| p == "cache") else { return false };
+    // Lo que va después de la versión, sin el `SKILL.md`.
+    let dentro = partes.get(i + 4..partes.len().saturating_sub(1)).unwrap_or_default();
+    dentro.iter().any(|p| (p.starts_with('.') && p != ".claude") || p == "docs")
 }
 
 /// Carpetas de trabajo (`cwd`) de las charlas que guarda Claude Code en `~/.claude/projects/*/*.jsonl`:

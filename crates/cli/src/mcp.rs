@@ -246,8 +246,9 @@ pub(crate) fn llamar(app: &App, nombre: &str, a: &Value) -> Result<String, Strin
             match s("consulta") {
                 Some(q) => {
                     let c = texto::expandir(&q);
-                    for h in app.almacen.buscar_habilidades(&c, 10).map_err(e)? {
-                        out.push_str(&format!("- {} ({}) — {}\n    {}\n", h.item.nombre, h.item.origen, h.item.descripcion, h.item.ruta));
+                    let buscar = brainhud_aplicacion::habilidades::BuscarHabilidades { almacen: &app.almacen };
+                    for h in buscar.ejecutar(&c, 10, 0.0).map_err(e)? {
+                        out.push_str(&format!("- {} ({}) — {}\n    {}\n", h.nombre, h.origen, h.descripcion, h.ruta));
                     }
                 }
                 None => {

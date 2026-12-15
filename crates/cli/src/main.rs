@@ -580,8 +580,9 @@ fn correr(orden: Orden) -> Result<()> {
                 }
             } else {
                 let c = texto::expandir(&consulta.join(" "));
-                for h in app.almacen.buscar_habilidades(&c, 10).map_err(d)? {
-                    println!("- {} ({}) — {}\n    {}", h.item.nombre, h.item.origen, texto::recortar(&h.item.descripcion, 160), h.item.ruta);
+                let buscar = brainhud_aplicacion::habilidades::BuscarHabilidades { almacen: &app.almacen };
+                for h in buscar.ejecutar(&c, 10, 0.0).map_err(d)? {
+                    println!("- {} ({}) — {}\n    {}", h.nombre, h.origen, texto::recortar(&h.descripcion, 160), h.ruta);
                 }
             }
         }

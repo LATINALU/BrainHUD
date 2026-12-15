@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use brainhud_dominio::busqueda::{
-    self, puntaje, HabilidadEncontrada, InformeSobre, Motivo, NotaEncontrada,
+    self, puntaje, InformeSobre, Motivo, NotaEncontrada,
 };
 use brainhud_dominio::nota::{clave_de_ruta, Nota, TipoNota};
 use brainhud_dominio::puertos::{Almacen, FiltroCodigo};
@@ -91,18 +91,7 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
             .filter(|s| s.cobertura >= 0.5 || c.grupos == 1)
             .collect();
 
-        let mut habs: Vec<HabilidadEncontrada> = self
-            .almacen
-            .buscar_habilidades(&c, 10)?
-            .into_iter()
-            .filter_map(|h| {
-                let cob = texto::cobertura(&c, &h.indexado);
-                (cob >= 0.5).then(|| HabilidadEncontrada::desde(&h.item, puntaje(h.bm25, cob, 1.0, 0.0, None)))
-            })
-            .collect();
-        habs.sort_by(|a, b| b.puntaje.total_cmp(&a.puntaje));
-        habs.truncate(op.habilidades);
-        inf.habilidades = habs;
+        inf.habilidades = crate::habilidades::BuscarHabilidades { almacen: self.almacen }.ejecutar(&c, op.habilidades, 0.5)?;
 
         let hay = !inf.leer_primero.is_empty() || !inf.codigo_reusable.is_empty();
         let mejor = mejor_cob.max(inf.codigo_reusable.first().map(|s| s.cobertura).unwrap_or(0.0));
