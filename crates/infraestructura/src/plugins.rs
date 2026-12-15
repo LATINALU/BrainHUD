@@ -60,17 +60,25 @@ pub fn instalados(claude: &Path) -> BTreeMap<String, PluginInstalado> {
     let mut out = BTreeMap::new();
     let Some(m) = lista.get("plugins").and_then(Value::as_object) else { return out };
     for (id, entradas) in m {
-        // Una entrada por scope; vale la primera con carpeta.
-        let ruta = entradas
-            .as_array()
-            .and_then(|l| l.iter().find_map(|e| e.get("installPath").and_then(Value::as_str)))
-            .unwrap_or_default();
+        let ruta = ruta_instalada(entradas).unwrap_or_default();
         // Instalado y sin `false` en enabledPlugins = habilitado.
         let puntero = format!("/enabledPlugins/{}", id.replace('~', "~0").replace('/', "~1"));
         let habilitado = ajustes.pointer(&puntero) != Some(&Value::Bool(false));
-        out.insert(id.clone(), PluginInstalado { id: id.clone(), ruta: ruta.to_string(), habilitado });
+        out.insert(id.clone(), PluginInstalado { id: id.clone(), ruta, habilitado });
     }
     out
+}
+
+/// Una entrada por scope: vale la de `user` (la que rige en todas partes); si no hay, la primera.
+/// Solo rutas absolutas: una relativa se resolvería contra la carpeta de trabajo.
+fn ruta_instalada(entradas: &Value) -> Option<String> {
+    let lista = entradas.as_array()?;
+    let es_user = |e: &&Value| e.get("scope").and_then(Value::as_str) == Some("user");
+    lista.iter().find(es_user).and_then(ruta_absoluta).or_else(|| lista.iter().find_map(ruta_absoluta)).map(str::to_string)
+}
+
+fn ruta_absoluta(e: &Value) -> Option<&str> {
+    e.get("installPath").and_then(Value::as_str).filter(|r| Path::new(r).is_absolute())
 }
 
 /// Qué aporta un archivo de un plugin.
@@ -81,9 +89,9 @@ enum Clase {
     Agente,
 }
 
-/// Las carpetas que declara el manifiesto para `clave`, o la de siempre. Solo las que quedan dentro
-/// del plugin (un `../` en un manifiesto ajeno no saca la lectura de su carpeta).
-fn carpetas_declaradas(raiz: &Path, manifiesto: &Value, clave: &str) -> Vec<PathBuf> {
+/// Lo que declara el manifiesto para `clave` (carpetas o archivos sueltos), o la carpeta de siempre.
+/// Solo lo que queda dentro del plugin: nada de `..`, rutas absolutas, ni la raíz entera (`.`).
+fn rutas_declaradas(raiz: &Path, manifiesto: &Value, clave: &str) -> Vec<PathBuf> {
     use std::path::Component;
     let declaradas: Vec<&str> = match manifiesto.get(clave) {
         Some(Value::String(s)) => vec![s.as_str()],
@@ -93,12 +101,13 @@ fn carpetas_declaradas(raiz: &Path, manifiesto: &Value, clave: &str) -> Vec<Path
     declaradas
         .into_iter()
         .filter(|d| {
-            !Path::new(d)
-                .components()
-                .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+            let comps: Vec<Component> = Path::new(d).components().collect();
+            comps.iter().any(|c| matches!(c, Component::Normal(_)))
+                && !comps.iter().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
         })
-        .map(|d| raiz.join(d.trim_start_matches("./")))
-        .filter(|p| p.is_dir())
+        // Sin los `./` (y `.\`) del manifiesto: la ruta guardada queda limpia.
+        .map(|d| Path::new(d).components().filter(|c| matches!(c, Component::Normal(_))).fold(raiz.to_path_buf(), |p, c| p.join(c)))
+        .filter(|p| p.exists())
         .collect()
 }
 
@@ -111,18 +120,29 @@ pub fn habilidades(claude: &Path) -> Vec<Habilidad> {
     out
 }
 
-/// Lo que aporta un plugin instalado en `raiz`.
+/// Lo que aporta un plugin instalado en `raiz`. No se siguen enlaces simbólicos ni se lee nada que,
+/// resuelto, quede fuera de la carpeta del plugin.
 fn habilidades_de(raiz: &Path, plugin: &str) -> Vec<Habilidad> {
+    let Ok(raiz_real) = raiz.canonicalize() else { return Vec::new() };
     let manifiesto = leer_json(&raiz.join(".claude-plugin").join("plugin.json"));
+    let dentro = |p: &Path| p.canonicalize().is_ok_and(|r| r.starts_with(&raiz_real));
     let mut out = Vec::new();
     for (clave, clase, prof) in [
         ("skills", Clase::Skill, PROFUNDIDAD_SKILLS),
         ("commands", Clase::Comando, PROFUNDIDAD_COMANDOS),
         ("agents", Clase::Agente, PROFUNDIDAD_AGENTES),
     ] {
-        for carpeta in carpetas_declaradas(raiz, &manifiesto, clave) {
-            for e in WalkBuilder::new(&carpeta).max_depth(Some(prof)).hidden(false).build().flatten() {
-                if let Some(h) = leer_archivo(e.path(), clase, plugin) {
+        for declarada in rutas_declaradas(raiz, &manifiesto, clave) {
+            if !dentro(&declarada) {
+                continue;
+            }
+            let base = if declarada.is_file() { declarada.parent().unwrap_or(raiz).to_path_buf() } else { declarada.clone() };
+            let caminata = WalkBuilder::new(&declarada).max_depth(Some(prof)).standard_filters(false).build();
+            for e in caminata.flatten() {
+                if e.path_is_symlink() || !e.file_type().is_some_and(|t| t.is_file()) || !dentro(e.path()) {
+                    continue;
+                }
+                if let Some(h) = leer_archivo(e.path(), &base, clase, plugin) {
                     out.push(h);
                 }
             }
@@ -132,7 +152,8 @@ fn habilidades_de(raiz: &Path, plugin: &str) -> Vec<Habilidad> {
 }
 
 /// Una skill (`SKILL.md`), un comando o un agente (`*.md`). `None` si el archivo no es de esa clase.
-fn leer_archivo(ruta: &Path, clase: Clase, plugin: &str) -> Option<Habilidad> {
+/// `base` es la carpeta declarada: un comando en una subcarpeta se llama `sub:nombre`.
+fn leer_archivo(ruta: &Path, base: &Path, clase: Clase, plugin: &str) -> Option<Habilidad> {
     let nombre_archivo = ruta.file_name()?.to_string_lossy().to_string();
     let es_md = ruta.extension().is_some_and(|x| x.eq_ignore_ascii_case("md"));
     match clase {
@@ -142,20 +163,20 @@ fn leer_archivo(ruta: &Path, clase: Clase, plugin: &str) -> Option<Habilidad> {
     }
     let texto = fs::read_to_string(ruta).ok()?;
     let (enc, cuerpo) = separar_encabezado(&texto);
-    let de_ruta = match clase {
-        Clase::Skill => ruta.parent()?.file_name()?.to_string_lossy().to_string(),
-        _ => ruta.file_stem()?.to_string_lossy().to_string(),
-    };
-    // Los comandos se llaman por su archivo; las skills y los agentes, por su `name`.
     let nombre = match clase {
-        Clase::Comando => de_ruta,
-        _ => enc.nombre.unwrap_or(de_ruta),
+        Clase::Skill => enc.nombre.unwrap_or(ruta.parent()?.file_name()?.to_string_lossy().to_string()),
+        // Los comandos se llaman por su archivo, con su espacio de nombres si va en una subcarpeta.
+        Clase::Comando => {
+            let relativa = ruta.strip_prefix(base).unwrap_or(ruta).with_extension("");
+            relativa.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join(":")
+        }
+        Clase::Agente => enc.nombre.unwrap_or(ruta.file_stem()?.to_string_lossy().to_string()),
     };
     let descripcion = enc.descripcion.unwrap_or_else(|| primer_parrafo(cuerpo));
     let descripcion = match clase {
         Clase::Skill => descripcion,
-        Clase::Comando => format!("Comando /{plugin}:{nombre} — {descripcion}"),
-        Clase::Agente => format!("Agente {plugin}:{nombre} — {descripcion}"),
+        Clase::Comando => format!("{PREFIJO_COMANDO}{plugin}:{nombre} — {descripcion}"),
+        Clase::Agente => format!("{PREFIJO_AGENTE}{plugin}:{nombre} — {descripcion}"),
     };
     Some(Habilidad {
         nombre,
@@ -164,6 +185,24 @@ fn leer_archivo(ruta: &Path, clase: Clase, plugin: &str) -> Option<Habilidad> {
         origen: format!("plugin:{plugin}"),
         cuerpo: brainhud_dominio::texto::recortar(cuerpo, TOPE_CUERPO),
     })
+}
+
+/// Cómo empieza la descripción de un comando y de un agente de plugin.
+pub const PREFIJO_COMANDO: &str = "Comando /";
+pub const PREFIJO_AGENTE: &str = "Agente ";
+
+/// 0 skill, 1 comando, 2 agente. Solo cuenta en lo que viene de un plugin: una skill propia cuya
+/// descripción empiece por «Agente …» sigue siendo una skill.
+pub fn clase(h: &Habilidad) -> u8 {
+    if !h.origen.starts_with("plugin:") {
+        0
+    } else if h.descripcion.starts_with(PREFIJO_COMANDO) {
+        1
+    } else if h.descripcion.starts_with(PREFIJO_AGENTE) {
+        2
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +260,43 @@ mod pruebas {
         let hs = habilidades(&d);
         assert_eq!(hs.iter().map(|h| h.nombre.as_str()).collect::<Vec<_>>(), ["materials"]);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn archivos_sueltos_espacios_de_nombres_y_nada_de_la_raiz_entera() {
+        let (d, raiz) = armar("sueltos", r#"{"name":"demo","agents":["./agents/a.md"],"skills":["."],"commands":["./cmd/"]}"#, true);
+        escribir(&raiz.join("agents/a.md"), "---\nname: a\ndescription: Agente suelto.\n---\n");
+        escribir(&raiz.join("agents/b.md"), "---\nname: b\ndescription: no declarado\n---\n");
+        escribir(&raiz.join("cmd/x.md"), "---\ndescription: X.\n---\n");
+        escribir(&raiz.join("cmd/git/x.md"), "---\ndescription: X de git.\n---\n");
+        escribir(&raiz.join("CHANGELOG.md"), "# cambios");
+        escribir(&raiz.join("skills/s/SKILL.md"), "---\nname: s\ndescription: x\n---\n");
+        let mut nombres: Vec<String> = habilidades(&d).into_iter().map(|h| format!("{}:{}", clase(&h), h.nombre)).collect();
+        nombres.sort();
+        assert_eq!(nombres, ["1:git:x", "1:x", "2:a"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn vale_el_scope_user_y_solo_rutas_absolutas() {
+        let v = serde_json::json!([
+            { "scope": "project", "installPath": "C:/otro/1.0" },
+            { "scope": "user", "installPath": "relativa/2.0" },
+            { "scope": "local", "installPath": "/abs/3.0" },
+        ]);
+        // El de user es relativo: no vale; queda la primera absoluta.
+        let esperada = if cfg!(windows) { "C:/otro/1.0" } else { "/abs/3.0" };
+        assert_eq!(ruta_instalada(&v).as_deref(), Some(esperada));
+        let v = serde_json::json!([{ "scope": "project", "installPath": "/p" }, { "scope": "user", "installPath": "/u" }]);
+        if !cfg!(windows) {
+            assert_eq!(ruta_instalada(&v).as_deref(), Some("/u"));
+        }
+    }
+
+    #[test]
+    fn una_skill_propia_que_empieza_por_agente_sigue_siendo_skill() {
+        let h = Habilidad { nombre: "x".into(), descripcion: "Agente de ventas".into(), ruta: String::new(), origen: "usuario".into(), cuerpo: String::new() };
+        assert_eq!(clase(&h), 0);
     }
 
     #[test]

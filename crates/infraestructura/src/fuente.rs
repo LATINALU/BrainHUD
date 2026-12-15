@@ -455,11 +455,13 @@ impl FuenteConocimiento for FuenteDisco {
         let mut carpetas: Vec<(PathBuf, String, usize)> = Vec::new();
         if concedido {
             carpetas.push((claude.join("skills"), "usuario".into(), 4));
-            let de_plugins = crate::plugins::habilidades(claude);
-            if de_plugins.is_empty() {
+            // Con lista se confía en ella aunque no aporte nada (todo apagado): la caché tiene versiones
+            // viejas y plugins apagados.
+            if crate::plugins::instalados(claude).is_empty() {
                 carpetas.push((claude.join("plugins").join("cache"), "plugin".into(), 7));
+            } else {
+                out.extend(crate::plugins::habilidades(claude));
             }
-            out.extend(de_plugins);
         }
         if let Some(b) = &self.skills_brainhud {
             carpetas.push((b.clone(), "brainhud".into(), 2));
@@ -475,7 +477,7 @@ impl FuenteConocimiento for FuenteDisco {
                 continue;
             }
             for e in WalkBuilder::new(&carpeta).max_depth(Some(prof)).hidden(false).build().flatten() {
-                if e.file_name() != "SKILL.md" || (origen == "plugin" && copia_espejo(e.path())) {
+                if e.file_name() != "SKILL.md" || (origen == "plugin" && copia_espejo(&carpeta, e.path())) {
                     continue;
                 }
                 let Ok(texto) = fs::read_to_string(e.path()) else { continue };
@@ -494,29 +496,18 @@ impl FuenteConocimiento for FuenteDisco {
         }
         // Una skill, un comando y un agente pueden llamarse igual (`code-review`): la clase cuenta.
         let mut vistas = HashSet::new();
-        out.retain(|h| vistas.insert((h.origen.clone(), h.nombre.clone(), clase_por_descripcion(&h.descripcion))));
+        out.retain(|h| vistas.insert((h.origen.clone(), h.nombre.clone(), crate::plugins::clase(h))));
         Ok(out)
     }
 }
 
-/// `Comando …`, `Agente …` o skill, según cómo `crate::plugins` marcó la descripción.
-fn clase_por_descripcion(d: &str) -> u8 {
-    if d.starts_with("Comando /") {
-        1
-    } else if d.starts_with("Agente ") {
-        2
-    } else {
-        0
-    }
-}
-
-/// Dentro de la carpeta de una versión (`cache/<mercado>/<plugin>/<versión>/…`), una copia que no es
+/// Dentro de la carpeta de una versión (`<cache>/<mercado>/<plugin>/<versión>/…`), una copia que no es
 /// la que usa Claude: carpetas ocultas (`.agents`, `.kiro`, `.cursor`…) o traducciones en `docs/`.
-fn copia_espejo(ruta: &Path) -> bool {
-    let partes: Vec<String> = ruta.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
-    let Some(i) = partes.iter().position(|p| p == "cache") else { return false };
+fn copia_espejo(cache: &Path, ruta: &Path) -> bool {
+    let Ok(relativa) = ruta.strip_prefix(cache) else { return false };
+    let partes: Vec<String> = relativa.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
     // Lo que va después de la versión, sin el `SKILL.md`.
-    let dentro = partes.get(i + 4..partes.len().saturating_sub(1)).unwrap_or_default();
+    let dentro = partes.get(3..partes.len().saturating_sub(1)).unwrap_or_default();
     dentro.iter().any(|p| (p.starts_with('.') && p != ".claude") || p == "docs")
 }
 
