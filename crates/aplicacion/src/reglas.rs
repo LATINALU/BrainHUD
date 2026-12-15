@@ -3,7 +3,7 @@
 //! el resto del contexto no alcance el umbral: cuando el pedido (o la carpeta de trabajo) es de
 //! su proyecto, o cuando toca su tema.
 
-use brainhud_dominio::nota::TipoNota;
+use brainhud_dominio::nota::{clave_de_copia, TipoNota};
 use brainhud_dominio::proyecto::{mencionados, Proyecto};
 use brainhud_dominio::puertos::Almacen;
 use brainhud_dominio::texto::{self, ConsultaExpandida};
@@ -56,6 +56,9 @@ impl<A: Almacen + ?Sized> Reglas<'_, A> {
         }
         // Primero las del proyecto, luego las que más tocan el tema.
         out.sort_by(|a, b| b.por_proyecto.is_some().cmp(&a.por_proyecto.is_some()).then(b.cobertura.total_cmp(&a.cobertura)));
+        // La misma regla copiada en dos carpetas de memoria va una vez.
+        let mut vistas = std::collections::HashSet::new();
+        out.retain(|r| vistas.insert(clave_de_copia(&r.ruta, &r.descripcion)));
         out.truncate(max);
         Ok(out)
     }

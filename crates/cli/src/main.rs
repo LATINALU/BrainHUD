@@ -7,6 +7,7 @@ mod anexar;
 mod app;
 mod consultas_grafo;
 mod contexto;
+mod equipo;
 mod formato;
 mod ganchos;
 mod hooks;
@@ -67,6 +68,18 @@ enum AccionContexto {
     },
     /// Crea el repo privado dueño/nombre en GitHub (con `gh`) y lo anota.
     Crear { repo: String },
+}
+
+#[derive(Subcommand)]
+enum ModoEquipo {
+    /// Trabajo en conjunto: la bóveda se sincroniza seguido y el agente sabe qué hacen las otras PCs. Se apaga solo.
+    Conjunto {
+        /// Cuántas horas (1 a 24).
+        #[arg(long, default_value_t = brainhud_dominio::equipo::HORAS_CONJUNTO)]
+        horas: i64,
+    },
+    /// Vuelve al modo solo: la bóveda se sincroniza únicamente cuando cambia la memoria de esta PC.
+    Solo,
 }
 
 #[derive(Subcommand)]
@@ -200,6 +213,14 @@ enum Orden {
     Contexto {
         #[command(subcommand)]
         accion: AccionContexto,
+    },
+    /// Qué está haciendo cada PC (de la copia local de la bóveda, sin red). Y el modo: conjunto o solo.
+    Equipo {
+        /// Traer antes la bóveda de GitHub.
+        #[arg(long)]
+        al_dia: bool,
+        #[command(subcommand)]
+        modo: Option<ModoEquipo>,
     },
     /// Quita BrainHUD de todos los agentes donde esté (MCP, instrucciones, comandos y hooks). No borra tus datos.
     Desinstalar {
@@ -727,6 +748,15 @@ Se edita su configuración MCP e instrucciones globales (con respaldo .brainhud-
                 AccionContexto::Bajar { repo, pisar } => println!("{}", contexto::bajar(&mut app, &repo, pisar)?),
                 AccionContexto::Crear { repo } => println!("{}", contexto::crear(&mut app, &repo)?),
             }
+        }
+        Orden::Equipo { al_dia, modo } => {
+            let mut app = app;
+            let t = match modo {
+                None => equipo::ver(&app, al_dia)?,
+                Some(ModoEquipo::Conjunto { horas }) => equipo::poner(&mut app, Some(horas))?,
+                Some(ModoEquipo::Solo) => equipo::poner(&mut app, None)?,
+            };
+            println!("{t}");
         }
         Orden::Desinstalar { si } => {
             if !si {

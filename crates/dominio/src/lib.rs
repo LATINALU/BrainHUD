@@ -12,6 +12,7 @@ pub mod busqueda;
 pub mod citas;
 pub mod contexto;
 pub mod dependencias;
+pub mod equipo;
 pub mod disposicion;
 pub mod ecc;
 pub mod errores;

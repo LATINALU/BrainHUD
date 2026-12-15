@@ -80,6 +80,12 @@ pub struct Nota {
     pub encabezado_completo: bool,
 }
 
+/// La clave de copia de una nota por su ruta y descripción (ver [`Nota::clave_de_copia`]).
+pub fn clave_de_copia(ruta: &str, descripcion: &str) -> (String, String) {
+    let archivo = ruta.rsplit(['/', '\\']).next().unwrap_or(ruta).to_lowercase();
+    (archivo, descripcion.trim().to_string())
+}
+
 /// Marca que lleva una nota escrita por `brainhud analizar` (se reescribe sola).
 pub const MARCA_GENERADA: &str = "Generado por `brainhud analizar`";
 
@@ -92,6 +98,12 @@ impl Nota {
     /// Si la nota vive en una carpeta de memoria de Claude Code.
     pub fn es_memoria(&self) -> bool {
         self.ruta.contains("/memory/")
+    }
+
+    /// Dos notas con la misma clave son copias de una sola (la misma memoria en otra carpeta, de otra
+    /// PC o de otro usuario de Windows): mismo archivo y misma descripción.
+    pub fn clave_de_copia(&self) -> (String, String) {
+        clave_de_copia(&self.ruta, &self.descripcion)
     }
 
     /// Carpeta que la contiene.

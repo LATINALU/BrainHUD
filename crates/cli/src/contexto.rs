@@ -35,7 +35,7 @@ use brainhud_infraestructura::permiso::memorias_claude;
 use crate::app::App;
 
 /// Clon local del repo, dentro de los datos de BrainHUD. Es una caché: se puede rehacer.
-const CLON: &str = "contexto";
+pub(crate) const CLON: &str = "contexto";
 /// Cerrojo para no tocar el clon desde dos procesos a la vez.
 const CERROJO: &str = "contexto.lock";
 /// Un cerrojo más viejo que esto se da por muerto.
@@ -49,7 +49,7 @@ const TEXTO: &[&str] = &["md", "txt", "json", "toml", "yaml", "yml", "py", "sh",
 /// Carpetas de `~/.claude/skills` que no son de la persona: las sincroniza claude.ai por su cuenta.
 const SKILLS_AJENAS: &[&str] = &["synced"];
 /// Lo único del clon que BrainHUD agrega a git (nada suelto que haya caído ahí).
-const RUTAS_GIT: &[&str] = &["memoria", "skills", "README.md"];
+const RUTAS_GIT: &[&str] = &["memoria", "skills", crate::equipo::CARPETA, "README.md"];
 /// Intentos de subida si otra PC subió en medio.
 const INTENTOS: usize = 2;
 /// Huella de cada archivo tal como quedó en el repo la última vez que esta PC sincronizó.
@@ -62,7 +62,7 @@ fn es_texto(p: &Path) -> bool {
 }
 
 /// Archivos de texto bajo `base` (recursivo, sin carpetas ocultas ni enlaces), con su ruta relativa en `/`.
-fn archivos(base: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn archivos(base: &Path) -> Vec<(String, PathBuf)> {
     let mut v = Vec::new();
     let mut pila = vec![base.to_path_buf()];
     while let Some(d) = pila.pop() {
@@ -93,12 +93,17 @@ fn leer(origen: Origen, base: &Path) -> Vec<Candidato> {
 /// Todo lo que podría viajar: la memoria de BrainHUD (con las fichas de proyectos), la de Claude
 /// Code (solo si la persona dio permiso de leerla) y las skills propias.
 fn candidatos(app: &App) -> Vec<Candidato> {
-    let mut v = leer(Origen::Brainhud, &app.datos.join("memory"));
+    bases(app).into_iter().flat_map(|(origen, base)| leer(origen, &base)).collect()
+}
+
+/// Las carpetas de donde sale lo que viaja, con su origen.
+pub(crate) fn bases(app: &App) -> Vec<(Origen, PathBuf)> {
+    let mut v = vec![(Origen::Brainhud, app.datos.join("memory"))];
     let claude = carpeta_claude();
     if app.config.permiso().memoria("claude") {
         for m in memorias_claude(&claude) {
             if let Some(c) = m.parent().and_then(Path::file_name) {
-                v.extend(leer(Origen::Claude(c.to_string_lossy().into_owned()), &m));
+                v.push((Origen::Claude(c.to_string_lossy().into_owned()), m.clone()));
             }
         }
     }
@@ -106,7 +111,7 @@ fn candidatos(app: &App) -> Vec<Candidato> {
         for e in rd.flatten().filter(|e| e.path().is_dir()) {
             let n = e.file_name().to_string_lossy().into_owned();
             if !SKILLS_AJENAS.contains(&n.as_str()) && !n.starts_with('.') {
-                v.extend(leer(Origen::Skill(n), &e.path()));
+                v.push((Origen::Skill(n), e.path()));
             }
         }
     }
@@ -185,7 +190,7 @@ fn git(clon: &Path) -> Command {
 }
 
 /// `dueño/nombre`, sin nada raro (va a la línea de comandos de `gh`).
-fn validar_repo(repo: &str) -> Result<()> {
+pub(crate) fn validar_repo(repo: &str) -> Result<()> {
     let ok = |s: &str| !s.is_empty() && !s.starts_with(['.', '-']) && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     match repo.split_once('/') {
         Some((d, n)) if ok(d) && ok(n) => Ok(()),
@@ -217,7 +222,7 @@ fn rama_remota(clon: &Path) -> Result<Option<String>> {
 
 /// Deja el clon igual al repo: lo clona si falta o si apunta a otro repo, y si no lo trae y lo
 /// iguala (es una caché: lo local sin subir se vuelve a escribir desde las notas en cada subida).
-fn al_dia(app: &App, repo: &str) -> Result<PathBuf> {
+pub(crate) fn al_dia(app: &App, repo: &str) -> Result<PathBuf> {
     let clon = app.datos.join(CLON);
     if clon.join(".git").is_dir() {
         let origen = correr(git(&clon).args(["remote", "get-url", "origin"]), "git remote").unwrap_or_default();
@@ -237,7 +242,7 @@ fn al_dia(app: &App, repo: &str) -> Result<PathBuf> {
     Ok(clon)
 }
 
-fn escribir(clon: &Path, rel: &str, contenido: &str) -> Result<()> {
+pub(crate) fn escribir(clon: &Path, rel: &str, contenido: &str) -> Result<()> {
     brainhud_infraestructura::disco::escribir_atomico(&clon.join(rel), contenido.as_bytes()).with_context(|| format!("escribir {rel}"))
 }
 
@@ -272,14 +277,14 @@ fn limpiar_clon(app: &App, clon: &Path) -> Result<usize> {
 }
 
 /// Cerrojo atómico (`create_new`): solo un proceso toca el clon. Se suelta solo si es suyo.
-struct Cerrojo {
+pub(crate) struct Cerrojo {
     ruta: PathBuf,
     marca: String,
 }
 
 impl Cerrojo {
     /// `Ok(None)` si otro proceso lo tiene.
-    fn tomar(datos: &Path) -> Result<Option<Self>> {
+    pub(crate) fn tomar(datos: &Path) -> Result<Option<Self>> {
         let ruta = datos.join(CERROJO);
         let marca = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
         for intento in 0..2 {
@@ -349,12 +354,14 @@ pub fn subir(app: &mut App, si: bool) -> Result<String> {
         let plan = self::plan(app);
         let clon = al_dia(app, &repo)?;
         let cuenta = sincronizar(app, &clon, &plan)?;
+        crate::equipo::dejar_ficha(app, &clon)?;
         escribir(&clon, "README.md", &readme(&plan))?;
         let quitados = limpiar_clon(app, &clon)?;
         correr(git(&clon).arg("add").arg("-A").arg("--").args(RUTAS_GIT.iter().filter(|r| clon.join(r).exists())), "git add")?;
         if correr(git(&clon).args(["diff", "--cached", "--name-only"]), "git diff")?.trim().is_empty() {
             anotar_base(app, &clon, plan.archivos.iter().map(|a| a.destino.as_str()))?;
             let _ = fs::remove_file(app.datos.join(ERROR));
+            crate::equipo::anotar_sincro(app);
             return Ok(format!("bóveda al día en {repo} ({} archivo(s), nada que subir{})", plan.archivos.len(), cuenta.resumen()));
         }
         let mensaje = format!("chore: sincronizar contexto ({} archivo(s))", plan.archivos.len());
@@ -363,6 +370,7 @@ pub fn subir(app: &mut App, si: bool) -> Result<String> {
             Ok(_) => {
                 anotar_base(app, &clon, plan.archivos.iter().map(|a| a.destino.as_str()))?;
                 let _ = fs::remove_file(app.datos.join(ERROR));
+                crate::equipo::anotar_sincro(app);
                 let extra = if quitados > 0 { format!("; se quitaron {quitados} del repo (siguen en su historial de git)") } else { String::new() };
                 return Ok(format!("contexto subido a {repo}: {} archivo(s), {} fuera o recortados{}{extra}", plan.archivos.len(), plan.excluidos.len(), cuenta.resumen()));
             }

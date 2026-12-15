@@ -66,15 +66,23 @@ pub struct ConfigContexto {
     /// De dónde aceptó que salga (`brainhud`, `claude:<carpeta>`, `skill:<nombre>`). Si aparece
     /// uno nuevo, la subida automática se detiene hasta que lo revise (`brainhud contexto subir --si`).
     pub origenes: Vec<String>,
+    /// Hasta cuándo (segundos Unix) está prendido el trabajo en conjunto entre PCs (`brainhud equipo conjunto`).
+    /// Sin valor, o ya pasado, la bóveda solo se sincroniza cuando cambia la memoria de esta PC.
+    pub conjunto_hasta: Option<i64>,
 }
 
 impl Default for ConfigContexto {
     fn default() -> Self {
-        Self { repo: None, excluir: Vec::new(), automatico: true, confirmado: false, origenes: Vec::new() }
+        Self { repo: None, excluir: Vec::new(), automatico: true, confirmado: false, origenes: Vec::new(), conjunto_hasta: None }
     }
 }
 
 impl ConfigContexto {
+    /// Si el trabajo en conjunto entre PCs sigue prendido.
+    pub fn en_conjunto(&self, ahora: i64) -> bool {
+        self.conjunto_hasta.is_some_and(|h| ahora < h)
+    }
+
     /// La lista de exclusión completa: la de fábrica (notas de voz) más la de la persona.
     pub fn exclusiones(&self) -> Vec<String> {
         let mut v: Vec<String> = brainhud_dominio::contexto::EXCLUIR_DE_FABRICA.iter().map(|s| s.to_string()).collect();

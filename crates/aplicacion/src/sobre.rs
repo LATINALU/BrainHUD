@@ -182,6 +182,10 @@ impl<'a, A: Almacen + ?Sized> Sobre<'a, A> {
                 break;
             }
         }
+        // La misma nota copiada en dos carpetas de memoria (otro usuario, otra PC) se entrega una vez:
+        // queda la de más puntaje.
+        let mut vistas = HashSet::new();
+        lista.retain(|(_, n)| vistas.insert(n.clave_de_copia()));
         Ok((lista, secciones))
     }
 }
@@ -242,4 +246,24 @@ pub fn lineas_de_indice(cuerpo: &str) -> Vec<(&str, String)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod pruebas_copias {
+    use super::*;
+    use brainhud_dominio::puertos::DocumentoCrudo;
+
+    fn nota(ruta: &str, texto: &str) -> Nota {
+        Nota::desde_documento(&DocumentoCrudo { ruta: ruta.into(), texto: texto.into(), modificada: 0, tipo: None, proyecto: None })
+    }
+
+    #[test]
+    fn la_misma_nota_en_dos_carpetas_es_una_copia() {
+        let t = "---\nname: x\ndescription: CRM de prueba\n---\ncuerpo";
+        let a = nota("C:/u/.claude/projects/C--Users-ana/memory/crm.md", t);
+        let b = nota("C:/u/.claude/projects/C--Users-luis/memory/CRM.md", t);
+        assert_eq!(a.clave_de_copia(), b.clave_de_copia());
+        let otra = nota("C:/u/.claude/projects/C--Users-luis/memory/crm.md", "---\nname: x\ndescription: otra cosa\n---\n");
+        assert_ne!(a.clave_de_copia(), otra.clave_de_copia(), "mismo archivo con otra descripción no es copia");
+    }
 }

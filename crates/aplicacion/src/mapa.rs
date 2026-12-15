@@ -91,7 +91,7 @@ pub fn proyecto_de_ruta(proyectos: &[ResumenProyecto], ruta: &str) -> Option<Str
         .map(|p| p.proyecto.id.clone())
 }
 
-/// Grupo de una nota: la carpeta de proyecto de su memoria (`C--Users-Brain`), su proyecto, o «claude».
+/// Grupo de una nota: la carpeta de proyecto de su memoria (`C--Users-ana`), su proyecto, o «claude».
 pub fn grupo_de_nota(n: &Nota) -> String {
     if n.es_memoria() {
         let c = n.carpeta();
